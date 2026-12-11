@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(97);
+SELECT plan(113);
 \ir fixtures/jwt_claim_compatibility.sql
 
 INSERT INTO public.users (email, username, role)
@@ -201,6 +201,12 @@ VALUES
     'Admin fixture',
     current_setting('nexastrike.lot2_admin_profile_id')::integer,
     'pending'
+  ),
+  (
+    'Lot 2 NULL-banned suggestion',
+    'NULL-ban trigger fixture',
+    current_setting('nexastrike.lot2_null_banned_profile_id')::integer,
+    'pending'
   );
 SELECT set_config(
   'nexastrike.lot2_normal_suggestion_id',
@@ -210,6 +216,11 @@ SELECT set_config(
 SELECT set_config(
   'nexastrike.lot2_admin_suggestion_id',
   (SELECT id::text FROM public.suggestions WHERE title = 'Lot 2 admin suggestion'),
+  true
+);
+SELECT set_config(
+  'nexastrike.lot2_null_banned_suggestion_id',
+  (SELECT id::text FROM public.suggestions WHERE title = 'Lot 2 NULL-banned suggestion'),
   true
 );
 
@@ -224,6 +235,11 @@ VALUES
     'Lot 2 admin clip',
     current_setting('nexastrike.lot2_admin_profile_id')::integer,
     'lot2-test/admin.mp4'
+  ),
+  (
+    'Lot 2 NULL-banned clip',
+    current_setting('nexastrike.lot2_null_banned_profile_id')::integer,
+    'lot2-test/null-banned.mp4'
   );
 SELECT set_config(
   'nexastrike.lot2_normal_clip_id',
@@ -233,6 +249,11 @@ SELECT set_config(
 SELECT set_config(
   'nexastrike.lot2_admin_clip_id',
   (SELECT id::text FROM public.clips WHERE title = 'Lot 2 admin clip'),
+  true
+);
+SELECT set_config(
+  'nexastrike.lot2_null_banned_clip_id',
+  (SELECT id::text FROM public.clips WHERE title = 'Lot 2 NULL-banned clip'),
   true
 );
 
@@ -247,6 +268,11 @@ VALUES
     current_setting('nexastrike.lot2_admin_clip_id')::integer,
     current_setting('nexastrike.lot2_admin_profile_id')::integer,
     'Admin owner comment'
+  ),
+  (
+    current_setting('nexastrike.lot2_null_banned_clip_id')::integer,
+    current_setting('nexastrike.lot2_null_banned_profile_id')::integer,
+    'NULL-banned owner comment'
   );
 SELECT set_config(
   'nexastrike.lot2_normal_comment_id',
@@ -263,6 +289,15 @@ SELECT set_config(
     SELECT id::text
     FROM public.comments
     WHERE content = 'Admin owner comment'
+  ),
+  true
+);
+SELECT set_config(
+  'nexastrike.lot2_null_banned_comment_id',
+  (
+    SELECT id::text
+    FROM public.comments
+    WHERE content = 'NULL-banned owner comment'
   ),
   true
 );
@@ -300,6 +335,47 @@ SELECT ok(
   NOT has_function_privilege('anon', 'private.current_profile_is_active()', 'EXECUTE')
   AND NOT has_function_privilege('service_role', 'private.current_profile_is_active()', 'EXECUTE'),
   'only authenticated users can execute the active-profile helper'
+);
+SELECT ok(
+  (
+    SELECT NOT write_guard.prosecdef
+      AND write_guard.proconfig @> ARRAY['search_path=""']::text[]
+      AND pg_catalog.pg_get_userbyid(write_guard.proowner) = 'postgres'
+    FROM pg_catalog.pg_proc AS write_guard
+    WHERE write_guard.oid = 'private.reject_banned_user_content_writes()'::regprocedure
+  )
+  AND NOT has_function_privilege(
+    'authenticated', 'private.reject_banned_user_content_writes()', 'EXECUTE'
+  )
+  AND NOT has_function_privilege(
+    'anon', 'private.reject_banned_user_content_writes()', 'EXECUTE'
+  )
+  AND NOT has_function_privilege(
+    'service_role', 'private.reject_banned_user_content_writes()', 'EXECUTE'
+  )
+  AND (
+    SELECT count(*) = 3
+      AND count(DISTINCT write_trigger.tgrelid) = 3
+      AND pg_catalog.bool_and(
+        write_trigger.tgenabled = 'O'
+        AND NOT write_trigger.tgisinternal
+        -- pg_trigger.tgtype bits: ROW=1, BEFORE=2, INSERT=4, DELETE=8, UPDATE=16.
+        AND (write_trigger.tgtype::integer & 1) = 1
+        AND (write_trigger.tgtype::integer & 2) = 2
+        AND (write_trigger.tgtype::integer & 4) = 4
+        AND (write_trigger.tgtype::integer & 8) = 8
+        AND (write_trigger.tgtype::integer & 16) = 16
+      )
+    FROM pg_catalog.pg_trigger AS write_trigger
+    WHERE write_trigger.tgrelid IN (
+        'public.suggestions'::regclass,
+        'public.clips'::regclass,
+        'public.comments'::regclass
+      )
+      AND write_trigger.tgfoid =
+        'private.reject_banned_user_content_writes()'::regprocedure
+  ),
+  'content write guard is invoker-only and attached to all protected tables'
 );
 SELECT ok(
   NOT EXISTS (
@@ -1018,6 +1094,174 @@ SELECT throws_ok(
   '42501',
   NULL,
   'an administrator with a NULL ban state cannot create maps'
+);
+SELECT throws_ok(
+  $test$
+    INSERT INTO public.suggestions (title, description, user_id)
+    VALUES (
+      'Lot 2 rejected NULL-banned suggestion',
+      'Must fail closed',
+      private.current_profile_id()
+    )
+  $test$,
+  '42501',
+  NULL,
+  'a NULL-banned user cannot create suggestions'
+);
+SELECT is(
+  (
+    WITH updated_suggestion AS (
+      UPDATE public.suggestions
+      SET title = 'Lot 2 rejected NULL-banned suggestion update'
+      WHERE id = current_setting('nexastrike.lot2_null_banned_suggestion_id')::integer
+      RETURNING id
+    )
+    SELECT count(*) FROM updated_suggestion
+  ),
+  0::bigint,
+  'a NULL-banned user cannot update suggestions'
+);
+SELECT is(
+  (
+    SELECT title::text
+    FROM public.suggestions
+    WHERE id = current_setting('nexastrike.lot2_null_banned_suggestion_id')::integer
+  ),
+  'Lot 2 NULL-banned suggestion'::text,
+  'a NULL-banned suggestion remains unchanged after a blocked update'
+);
+SELECT is(
+  (
+    WITH deleted_suggestion AS (
+      DELETE FROM public.suggestions
+      WHERE id = current_setting('nexastrike.lot2_null_banned_suggestion_id')::integer
+      RETURNING id
+    )
+    SELECT count(*) FROM deleted_suggestion
+  ),
+  0::bigint,
+  'a NULL-banned user cannot delete suggestions'
+);
+SELECT is(
+  (
+    SELECT count(*)
+    FROM public.suggestions
+    WHERE id = current_setting('nexastrike.lot2_null_banned_suggestion_id')::integer
+  ),
+  1::bigint,
+  'a NULL-banned suggestion remains after a blocked delete'
+);
+SELECT throws_ok(
+  $test$
+    INSERT INTO public.clips (title, user_id, file_path)
+    VALUES (
+      'Lot 2 rejected NULL-banned clip',
+      private.current_profile_id(),
+      'lot2-test/rejected-null-banned.mp4'
+    )
+  $test$,
+  '42501',
+  NULL,
+  'a NULL-banned user cannot create clips'
+);
+SELECT is(
+  (
+    WITH updated_clip AS (
+      UPDATE public.clips
+      SET title = 'Lot 2 rejected NULL-banned clip update'
+      WHERE id = current_setting('nexastrike.lot2_null_banned_clip_id')::integer
+      RETURNING id
+    )
+    SELECT count(*) FROM updated_clip
+  ),
+  0::bigint,
+  'a NULL-banned user cannot update clips'
+);
+SELECT is(
+  (
+    SELECT title::text
+    FROM public.clips
+    WHERE id = current_setting('nexastrike.lot2_null_banned_clip_id')::integer
+  ),
+  'Lot 2 NULL-banned clip'::text,
+  'a NULL-banned clip remains unchanged after a blocked update'
+);
+SELECT is(
+  (
+    WITH deleted_clip AS (
+      DELETE FROM public.clips
+      WHERE id = current_setting('nexastrike.lot2_null_banned_clip_id')::integer
+      RETURNING id
+    )
+    SELECT count(*) FROM deleted_clip
+  ),
+  0::bigint,
+  'a NULL-banned user cannot delete clips'
+);
+SELECT is(
+  (
+    SELECT count(*)
+    FROM public.clips
+    WHERE id = current_setting('nexastrike.lot2_null_banned_clip_id')::integer
+  ),
+  1::bigint,
+  'a NULL-banned clip remains after a blocked delete'
+);
+SELECT throws_ok(
+  $test$
+    INSERT INTO public.comments (clip_id, user_id, content)
+    VALUES (
+      current_setting('nexastrike.lot2_null_banned_clip_id')::integer,
+      private.current_profile_id(),
+      'Rejected NULL-banned comment'
+    )
+  $test$,
+  '42501',
+  NULL,
+  'a NULL-banned user cannot create comments'
+);
+SELECT is(
+  (
+    WITH updated_comment AS (
+      UPDATE public.comments
+      SET content = 'Rejected NULL-banned comment update'
+      WHERE id = current_setting('nexastrike.lot2_null_banned_comment_id')::integer
+      RETURNING id
+    )
+    SELECT count(*) FROM updated_comment
+  ),
+  0::bigint,
+  'a NULL-banned user cannot update comments'
+);
+SELECT is(
+  (
+    SELECT content::text
+    FROM public.comments
+    WHERE id = current_setting('nexastrike.lot2_null_banned_comment_id')::integer
+  ),
+  'NULL-banned owner comment'::text,
+  'a NULL-banned comment remains unchanged after a blocked update'
+);
+SELECT is(
+  (
+    WITH deleted_comment AS (
+      DELETE FROM public.comments
+      WHERE id = current_setting('nexastrike.lot2_null_banned_comment_id')::integer
+      RETURNING id
+    )
+    SELECT count(*) FROM deleted_comment
+  ),
+  0::bigint,
+  'a NULL-banned user cannot delete comments'
+);
+SELECT is(
+  (
+    SELECT count(*)
+    FROM public.comments
+    WHERE id = current_setting('nexastrike.lot2_null_banned_comment_id')::integer
+  ),
+  1::bigint,
+  'a NULL-banned comment remains after a blocked delete'
 );
 SELECT is(
   (

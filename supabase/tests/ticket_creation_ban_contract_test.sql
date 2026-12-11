@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(22);
+SELECT plan(23);
 \ir fixtures/jwt_claim_compatibility.sql
 
 INSERT INTO auth.users (
@@ -183,6 +183,12 @@ SELECT is(
   (SELECT reporter_email::text FROM public.tickets WHERE title = 'Normal support ticket'),
   'ticket-normal@example.invalid'::text,
   'the RPC derives the reporter email from the linked profile'
+);
+SELECT ok(
+  pg_catalog.to_regprocedure(
+    'public.create_ticket_rate_limited(uuid, character varying, character varying, character varying, text, text, text)'
+  ) IS NULL,
+  'the legacy seven-argument ticket RPC has been removed'
 );
 SELECT throws_ok(
   $$SELECT public.create_ticket_rate_limited(
