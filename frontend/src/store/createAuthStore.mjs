@@ -293,7 +293,35 @@ export const createAuthStore = ({
       ) {
         return false;
       }
-      return await hydrateSession(session, operationAuthGeneration, requestId);
+      let timeoutId;
+      const timeout = new Promise((resolve) => {
+        timeoutId = setTimeout(
+          () => resolve({ timedOut: true }),
+          12000,
+        );
+      });
+      const hydration = hydrateSession(session, operationAuthGeneration, requestId)
+        .then((result) => ({ timedOut: false, result }));
+      const outcome = await Promise.race([hydration, timeout]);
+      clearTimeout(timeoutId);
+
+      if (outcome.timedOut) {
+        const currentState = get();
+        if (
+          operationAuthGeneration === authGeneration
+          && requestId === profileRequestGeneration
+          && currentState.authUserId
+        ) {
+          set({
+            authReady: true,
+            authStatus: 'authenticated',
+            profileStatus: 'technical_error',
+          });
+        }
+        return false;
+      }
+
+      return outcome.result;
     } catch (error) {
       if (
         operationAuthGeneration !== authGeneration

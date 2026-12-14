@@ -32,14 +32,22 @@ import { useAuthStore } from './store/authStore';
 import { useLanguage } from './i18n';
 
 function AdminOnly({ children }) {
-  const { user, authReady } = useAuthStore();
+  const { user, authReady, authStatus, profileStatus } = useAuthStore();
   const { t } = useLanguage();
 
   if (!authReady) {
     return <div className="loading">{t('checkingAccess')}</div>;
   }
 
-  return isActiveAdminProfile(user) ? children : <Navigate to="/" replace />;
+  if (isActiveAdminProfile(user)) {
+    return children;
+  }
+
+  if (authStatus === 'authenticated' && profileStatus !== 'resolved') {
+    return <div className="loading">{t('checkingAccess')}</div>;
+  }
+
+  return <Navigate to="/" replace />;
 }
 
 function AppRoutes() {
