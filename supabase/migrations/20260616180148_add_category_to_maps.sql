@@ -1,0 +1,1 @@
+ALTER TABLE maps ADD COLUMN category VARCHAR(50) DEFAULT 'Premier Mod';;

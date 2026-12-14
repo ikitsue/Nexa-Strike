@@ -1,0 +1,1 @@
+ALTER TABLE utility_points ADD COLUMN IF NOT EXISTS team VARCHAR(10) DEFAULT 't';;
