@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(39);
+SELECT plan(41);
 \ir fixtures/jwt_claim_compatibility.sql
 
 INSERT INTO auth.users (
@@ -71,7 +71,8 @@ GRANT ALL ON TABLE pg_temp.r2_test_requests TO authenticated, service_role;
 
 SELECT ok(
   has_function_privilege('authenticated', 'public.consume_r2_upload_rate_limit()', 'EXECUTE')
-  AND NOT has_function_privilege('anon', 'public.consume_r2_upload_rate_limit()', 'EXECUTE'),
+  AND NOT has_function_privilege('anon', 'public.consume_r2_upload_rate_limit()', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'public.consume_r2_upload_rate_limit()', 'EXECUTE'),
   'only authenticated users can call the upload limiter'
 );
 SELECT ok(
@@ -87,6 +88,56 @@ SELECT ok(
   AND NOT has_function_privilege('authenticated', 'public.finish_r2_image_deletion_request(uuid,uuid,boolean,text)', 'EXECUTE')
   AND has_function_privilege('service_role', 'public.finish_r2_image_deletion_request(uuid,uuid,boolean,text)', 'EXECUTE'),
   'only linked users can request deletion and only the server worker can claim or finalize'
+);
+SELECT ok(
+  (
+    SELECT NOT rpc.prosecdef
+      AND rpc.proconfig @> ARRAY['search_path=""']::text[]
+    FROM pg_catalog.pg_proc AS rpc
+    WHERE rpc.oid = 'public.consume_r2_upload_rate_limit()'::regprocedure
+  )
+  AND has_function_privilege(
+    'authenticated', 'private.consume_r2_upload_rate_limit_for_current_user()', 'EXECUTE'
+  )
+  AND NOT has_function_privilege(
+    'anon', 'private.consume_r2_upload_rate_limit_for_current_user()', 'EXECUTE'
+  )
+  AND NOT has_function_privilege(
+    'service_role', 'private.consume_r2_upload_rate_limit_for_current_user()', 'EXECUTE'
+  )
+  AND (
+    SELECT helper.prosecdef
+      AND helper.proconfig @> ARRAY['search_path=""']::text[]
+    FROM pg_catalog.pg_proc AS helper
+    WHERE helper.oid =
+      'private.consume_r2_upload_rate_limit_for_current_user()'::regprocedure
+  ),
+  'the public limiter is SECURITY INVOKER and its private implementation is restricted'
+);
+SELECT ok(
+  (
+    SELECT NOT rpc.prosecdef
+      AND rpc.proconfig @> ARRAY['search_path=""']::text[]
+    FROM pg_catalog.pg_proc AS rpc
+    WHERE rpc.oid = 'public.request_r2_image_deletion(text)'::regprocedure
+  )
+  AND has_function_privilege(
+    'authenticated', 'private.request_r2_image_deletion_for_current_user(text)', 'EXECUTE'
+  )
+  AND NOT has_function_privilege(
+    'anon', 'private.request_r2_image_deletion_for_current_user(text)', 'EXECUTE'
+  )
+  AND NOT has_function_privilege(
+    'service_role', 'private.request_r2_image_deletion_for_current_user(text)', 'EXECUTE'
+  )
+  AND (
+    SELECT helper.prosecdef
+      AND helper.proconfig @> ARRAY['search_path=""']::text[]
+    FROM pg_catalog.pg_proc AS helper
+    WHERE helper.oid =
+      'private.request_r2_image_deletion_for_current_user(text)'::regprocedure
+  ),
+  'the public deletion RPC is SECURITY INVOKER and its private implementation is restricted'
 );
 SELECT ok(
   NOT has_table_privilege('authenticated', 'private.r2_image_deletion_requests', 'SELECT')

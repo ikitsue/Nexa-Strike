@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(21);
+SELECT plan(22);
 \ir fixtures/jwt_claim_compatibility.sql
 
 INSERT INTO public.users (email, username, role)
@@ -154,13 +154,32 @@ SELECT ok(
   'private resolver is SECURITY DEFINER with an empty search_path'
 );
 SELECT ok(
+  has_function_privilege(
+    'authenticated', 'private.get_my_profile_for_current_user()', 'EXECUTE'
+  )
+  AND NOT has_function_privilege(
+    'anon', 'private.get_my_profile_for_current_user()', 'EXECUTE'
+  )
+  AND NOT has_function_privilege(
+    'service_role', 'private.get_my_profile_for_current_user()', 'EXECUTE'
+  )
+  AND (
+    SELECT profile_helper.prosecdef
+      AND profile_helper.proconfig @> ARRAY['search_path=""']::text[]
+    FROM pg_catalog.pg_proc AS profile_helper
+    WHERE profile_helper.oid =
+      'private.get_my_profile_for_current_user()'::regprocedure
+  ),
+  'private profile implementation is SECURITY DEFINER and executable only by authenticated'
+);
+SELECT ok(
   (
-    SELECT profile_rpc.prosecdef
+    SELECT NOT profile_rpc.prosecdef
       AND profile_rpc.proconfig @> ARRAY['search_path=""']::text[]
     FROM pg_catalog.pg_proc AS profile_rpc
     WHERE profile_rpc.oid = 'public.get_my_profile()'::regprocedure
   ),
-  'public RPC is SECURITY DEFINER with an empty search_path'
+  'public RPC is SECURITY INVOKER with an empty search_path'
 );
 SELECT is(
   (
