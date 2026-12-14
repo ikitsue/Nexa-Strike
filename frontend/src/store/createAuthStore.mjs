@@ -285,7 +285,24 @@ export const createAuthStore = ({
     set({ authReady: false, authStatus: 'loading', profileStatus: null });
 
     try {
-      const { data: { session }, error } = await supabase.auth.getSession();
+      let sessionTimeoutId;
+      const sessionResult = await Promise.race([
+        supabase.auth.getSession(),
+        new Promise((resolve) => {
+          sessionTimeoutId = setTimeout(
+            () => resolve({ timedOut: true }),
+            12000,
+          );
+        }),
+      ]);
+      clearTimeout(sessionTimeoutId);
+
+      if (sessionResult.timedOut) {
+        clearAuth();
+        return false;
+      }
+
+      const { data: { session }, error } = sessionResult;
       if (error) throw error;
       if (
         operationAuthGeneration !== authGeneration

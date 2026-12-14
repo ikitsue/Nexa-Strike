@@ -17,7 +17,27 @@ const MyTickets = () => {
 
   const loadTickets = useCallback(async () => {
     try {
-      const response = await ticketsAPI.getMine();
+      let timeoutId;
+      const timeout = new Promise((resolve) => {
+        timeoutId = setTimeout(
+          () => resolve({ timedOut: true }),
+          15000,
+        );
+      });
+      const outcome = await Promise.race([
+        ticketsAPI.getMine().then((response) => ({ timedOut: false, response })),
+        timeout,
+      ]);
+      clearTimeout(timeoutId);
+
+      if (outcome.timedOut) {
+        setTickets([]);
+        setError(t('ticketLoadError'));
+        setLoading(false);
+        return;
+      }
+
+      const { response } = outcome;
       setTickets(response.data);
       setError('');
     } catch (loadError) {
