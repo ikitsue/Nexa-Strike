@@ -18,7 +18,7 @@ const Profile = () => {
         setProfile(profileResponse.data);
 
         const [suggestionsResponse, achievementsResponse] = await Promise.all([
-          suggestionsAPI.getAll(),
+          suggestionsAPI.getAll({ includeAuthorNames: true }),
           achievementsAPI.getMine().catch((error) => {
             console.error('Error fetching achievements:', error);
             setAchievementsError(true);

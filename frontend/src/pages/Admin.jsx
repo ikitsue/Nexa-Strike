@@ -40,7 +40,7 @@ const Admin = () => {
 
   const fetchSuggestions = useCallback(async () => {
     try {
-      const response = await suggestionsAPI.getAll();
+      const response = await suggestionsAPI.getAll({ includeAuthorNames: true });
       setSuggestions(response.data);
     } catch (error) {
       console.error('Error fetching suggestions:', error);

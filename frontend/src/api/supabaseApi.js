@@ -353,11 +353,12 @@ export const utilityPointsAPI = {
 
 // Suggestions API
 export const suggestionsAPI = {
-  getAll: async () => {
+  getAll: async ({ includeAuthorNames = false } = {}) => {
     try {
+      const selection = includeAuthorNames ? '*, users(username)' : '*';
       const { data, error } = await supabase
         .from('suggestions')
-        .select('*, users(username)')
+        .select(selection)
         .order('created_at', { ascending: false });
 
       if (error) throw error;
