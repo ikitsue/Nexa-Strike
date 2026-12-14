@@ -25,6 +25,10 @@
   position: relative;
 }
 
+.nav-links {
+  -webkit-app-region: no-drag;
+}
+
 .window-control-bar {
   -webkit-app-region: drag;
   display: flex;

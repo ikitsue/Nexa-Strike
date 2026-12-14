@@ -19,6 +19,7 @@ const ImageLightbox = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [imageSrc, setImageSrc] = useState(src);
+  const [isImageUnavailable, setIsImageUnavailable] = useState(false);
   const [zoom, setZoom] = useState({ scale: 1, x: 0, y: 0 });
   const [imageLayout, setImageLayout] = useState(null);
   const triggerRef = useRef(null);
@@ -93,6 +94,7 @@ const ImageLightbox = ({
 
   useEffect(() => {
     setImageSrc(src);
+    setIsImageUnavailable(false);
     imageLayoutRef.current = null;
     setImageLayout(null);
     commitZoom({ scale: 1, x: 0, y: 0 });
@@ -123,7 +125,11 @@ const ImageLightbox = ({
   const handleImageError = () => {
     if (fallbackSrc && imageSrc !== fallbackSrc) {
       setImageSrc(fallbackSrc);
+      return;
     }
+
+    setIsOpen(false);
+    setIsImageUnavailable(true);
   };
 
   const clampZoom = (nextZoom) => {
@@ -284,6 +290,8 @@ const ImageLightbox = ({
       commitZoom(pendingZoomRef.current);
     }
   };
+
+  if (isImageUnavailable) return null;
 
   return (
     <>
