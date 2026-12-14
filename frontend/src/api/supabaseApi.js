@@ -481,18 +481,22 @@ const loadTicketConversations = async (ticketQuery, includeAuthorUsernames = fal
 };
 
 export const ticketsAPI = {
-  getMine: async () => {
+  getMine: async (authUserId, reporterEmail) => {
     try {
-      const { data: { user }, error: authError } = await supabase.auth.getUser();
-      if (authError) throw authError;
-      if (!user?.email) throw new Error('You must be signed in to fetch your support tickets');
+      if (!authUserId) throw new Error('You must be signed in to fetch your support tickets');
 
-      const emailPattern = user.email.replace(/[\\%_"]/g, '\\$&');
+      const emailPattern = typeof reporterEmail === 'string'
+        ? reporterEmail.replace(/[\\%_"]/g, '\\$&')
+        : '';
+      const ownerFilter = `owner_id.eq.${authUserId}`;
+      const legacyFilter = emailPattern
+        ? `,and(owner_id.is.null,reporter_email.ilike."${emailPattern}")`
+        : '';
       return await loadTicketConversations(
         supabase
           .from('tickets')
           .select('*')
-          .or(`owner_id.eq.${user.id},and(owner_id.is.null,reporter_email.ilike."${emailPattern}")`)
+          .or(`${ownerFilter}${legacyFilter}`)
           .order('updated_at', { ascending: false })
       );
     } catch (error) {

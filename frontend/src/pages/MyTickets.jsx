@@ -7,7 +7,7 @@ import { useLanguage } from '../i18n';
 import './AdminTickets.css';
 
 const MyTickets = () => {
-  const { user, authReady } = useAuthStore();
+  const { user, authUserId, authReady, authStatus } = useAuthStore();
   const { t, language } = useLanguage();
   const navigate = useNavigate();
   const [tickets, setTickets] = useState([]);
@@ -25,7 +25,7 @@ const MyTickets = () => {
         );
       });
       const outcome = await Promise.race([
-        ticketsAPI.getMine().then((response) => ({ timedOut: false, response })),
+        ticketsAPI.getMine(authUserId, user?.email).then((response) => ({ timedOut: false, response })),
         timeout,
       ]);
       clearTimeout(timeoutId);
@@ -49,13 +49,14 @@ const MyTickets = () => {
   }, [t]);
 
   useEffect(() => {
-    if (!authReady) return;
-    if (!user) {
+    if (authStatus === 'unauthenticated') {
       navigate('/login', { replace: true });
       return;
     }
-    loadTickets();
-  }, [authReady, loadTickets, navigate, user]);
+    if (authUserId) {
+      loadTickets();
+    }
+  }, [authStatus, authUserId, loadTickets, navigate]);
 
   const handleReply = async (event, ticketId) => {
     event.preventDefault();
@@ -81,7 +82,7 @@ const MyTickets = () => {
     }
   };
 
-  if (!authReady || !user || loading) {
+  if ((authStatus === 'authenticated' || authUserId) && loading) {
     return <div className="loading">{t('loadingTickets')}</div>;
   }
 
