@@ -31,8 +31,11 @@ const Login = () => {
     }
 
     try {
-      const response = await authAPI.login(email, password, captchaToken);
-      await login(response.data, response.token);
+      await authAPI.login(email, password, captchaToken);
+      const profileResolved = await login();
+      if (!profileResolved) {
+        throw new Error('Authenticated profile could not be resolved');
+      }
       navigate('/');
     } catch (err) {
       const errorData = err.response?.data;

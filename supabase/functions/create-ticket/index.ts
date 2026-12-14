@@ -1,4 +1,9 @@
 import { createClient } from "@supabase/supabase-js";
+import {
+  getTicketAccessToken,
+  getVerifiedTicketOwnerId,
+  isAllowedTicketCategory,
+} from "./ticketRequestPolicy.mjs";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -82,9 +87,6 @@ Deno.serve(async (request) => {
   const reporterName = typeof payload.reporterName === "string"
     ? payload.reporterName.trim()
     : "";
-  const reporterEmail = typeof payload.reporterEmail === "string"
-    ? payload.reporterEmail.trim().toLowerCase()
-    : "";
   const category = payload.category;
   const priority = payload.priority;
   const captchaToken = typeof payload.captchaToken === "string"
@@ -95,13 +97,37 @@ Deno.serve(async (request) => {
     !title || title.length > 120 ||
     !message || message.length > 5000 ||
     reporterName.length > 80 ||
-    reporterEmail.length > 254 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(reporterEmail) ||
-    !["bug", "feature", "account", "other"].includes(String(category)) ||
+    !isAllowedTicketCategory(category) ||
     !["normal", "high", "urgent"].includes(String(priority)) ||
     !captchaToken
   ) {
     return jsonResponse({ error: "Please check the ticket fields and complete the CAPTCHA." }, 400);
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const publishableKey = getDefaultKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY");
+  const secretKey = getDefaultKey("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !publishableKey || !secretKey) {
+    console.error("Supabase Edge Function API keys are not configured");
+    return jsonResponse({ error: "Ticket submission is not configured. Please contact support." }, 503);
+  }
+
+  const accessToken = getTicketAccessToken(
+    request.headers.get("Authorization"),
+    request.headers.get("apikey"),
+  );
+  if (!accessToken) {
+    return jsonResponse({ error: "Sign in before creating a support ticket." }, 401);
+  }
+
+  const userClient = createClient(supabaseUrl, publishableKey, {
+    global: { headers: { Authorization: `Bearer ${accessToken}` } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: authData, error: authError } = await userClient.auth.getUser(accessToken);
+  const ticketOwnerId = getVerifiedTicketOwnerId(authData?.user);
+  if (authError || !ticketOwnerId) {
+    return jsonResponse({ error: "Your session is invalid. Please sign in again." }, 401);
   }
 
   const hcaptchaSecret = Deno.env.get("HCAPTCHA_SECRET");
@@ -145,44 +171,12 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "CAPTCHA verification failed. Please try again." }, 400);
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const publishableKey = getDefaultKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY");
-  const secretKey = getDefaultKey("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY");
-  if (!supabaseUrl || !publishableKey || !secretKey) {
-    console.error("Supabase Edge Function API keys are not configured");
-    return jsonResponse({ error: "Ticket submission is not configured. Please contact support." }, 503);
-  }
-
-  let ownerId: string | null = null;
-  let finalReporterEmail = reporterEmail;
-  const authorization = request.headers.get("Authorization");
-  const bearerCredential = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
-  const apiKey = request.headers.get("apikey");
-  if (authorization && bearerCredential !== apiKey) {
-    const accessToken = bearerCredential;
-    if (!accessToken) {
-      return jsonResponse({ error: "Invalid authentication token." }, 401);
-    }
-
-    const userClient = createClient(supabaseUrl, publishableKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data, error } = await userClient.auth.getUser(accessToken);
-    if (error || !data.user?.email) {
-      return jsonResponse({ error: "Your session is invalid. Please sign in again." }, 401);
-    }
-
-    ownerId = data.user.id;
-    finalReporterEmail = data.user.email.toLowerCase();
-  }
-
-  const adminClient = createClient(supabaseUrl, secretKey, {
+  const serviceClient = createClient(supabaseUrl, secretKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { data, error } = await adminClient.rpc("create_ticket_rate_limited", {
-    ticket_owner_id: ownerId,
+  const { data, error } = await serviceClient.rpc("create_ticket_rate_limited", {
+    ticket_owner_id: ticketOwnerId,
     ticket_reporter_name: reporterName || null,
-    ticket_reporter_email: finalReporterEmail,
     ticket_title: title,
     ticket_message: message,
     ticket_category: category,
@@ -191,6 +185,12 @@ Deno.serve(async (request) => {
 
   if (error) {
     console.error("Could not create support ticket:", error);
+    if (error.code === "42501") {
+      return jsonResponse({ error: "Your account is not permitted to create this ticket." }, 403);
+    }
+    if (error.code === "22023") {
+      return jsonResponse({ error: "Please check the ticket fields." }, 400);
+    }
     return jsonResponse({ error: "The ticket could not be saved. Please try again." }, 500);
   }
 

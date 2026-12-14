@@ -1,42 +1,62 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, Link } from 'react-router-dom';
+import { isActiveAdminProfile } from '../../../shared/adminAccess.mjs';
 import { useAuthStore } from '../store/authStore';
 import { useLanguage } from '../i18n';
 import { usersAPI } from '../api/supabaseApi';
+import { getProfileResolutionMessage } from '../profileResolutionMessages.mjs';
+import { readLocalStorage, writeLocalStorage } from '../../../shared/browserStorage.mjs';
 import Footer from './Footer';
 import './Layout.css';
 
 const THEME_STORAGE_KEY = 'nexastrike-theme';
 
 const Layout = () => {
-  const { user, logout, setUser } = useAuthStore();
+  const {
+    user,
+    authUserId,
+    logout,
+    setUser,
+    beginProfileSync,
+    invalidateProfile,
+    authStatus,
+    profileStatus,
+  } = useAuthStore();
   const { language, setLanguage, t, languages } = useLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
   const [theme, setTheme] = useState(() => {
-    const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+    const savedTheme = readLocalStorage(THEME_STORAGE_KEY);
     return savedTheme === 'light' ? 'light' : 'dark';
   });
   const isBanned = Boolean(user?.banned);
   const banReason = user?.ban_reason || '';
   const bannedAt = user?.banned_at || '';
+  const profileStatusMessage = getProfileResolutionMessage(profileStatus, language);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem(THEME_STORAGE_KEY, theme);
+    writeLocalStorage(THEME_STORAGE_KEY, theme);
   }, [theme]);
 
   useEffect(() => {
     if (!user?.email && !user?.id) return;
 
+    const requestTicket = beginProfileSync(user?.authUserId);
+    if (!requestTicket) return;
+
     let cancelled = false;
 
     const syncUser = async () => {
       try {
-        const { data } = await usersAPI.getProfile();
+        const { data, requestTicket: resolvedTicket } = await usersAPI.getProfile(requestTicket);
         if (!cancelled && data) {
-          setUser(data);
+          setUser(data, resolvedTicket);
         }
       } catch (error) {
+        if (!cancelled) {
+          invalidateProfile(error?.status, requestTicket.authUserId, requestTicket);
+        }
         console.error('Failed to sync user info:', error);
       }
     };
@@ -46,13 +66,59 @@ const Layout = () => {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, user?.email, setUser]);
+  }, [user?.id, user?.email, user?.authUserId, setUser, beginProfileSync, invalidateProfile]);
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !authUserId || user) return;
+
+    const requestTicket = beginProfileSync(authUserId);
+    if (!requestTicket) return;
+
+    let cancelled = false;
+
+    const hydrateMissingProfile = async () => {
+      try {
+        const { data, requestTicket: resolvedTicket } = await usersAPI.getProfile(requestTicket);
+        if (!cancelled && data) {
+          setUser(data, resolvedTicket);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          invalidateProfile(error?.status, requestTicket.authUserId, requestTicket);
+        }
+        console.error('Failed to restore user profile after session hydration:', error);
+      }
+    };
+
+    void hydrateMissingProfile();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authStatus,
+    authUserId,
+    user,
+    setUser,
+    beginProfileSync,
+    invalidateProfile,
+  ]);
 
   const closeMenu = () => setMenuOpen(false);
 
-  const handleLogout = () => {
-    logout();
-    closeMenu();
+  const handleLogout = async () => {
+    setLogoutError(false);
+    try {
+      await logout();
+      closeMenu();
+    } catch (error) {
+      console.error('Failed to sign out current session:', {
+        name: error?.name,
+        code: error?.code,
+        status: error?.status,
+      });
+      setLogoutError(true);
+    }
   };
 
   const toggleTheme = () => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
@@ -129,7 +195,7 @@ const Layout = () => {
           </li>
           {user ? (
             <>
-              {user.role === 'admin' && (
+              {isActiveAdminProfile(user) && (
                 <>
                   <li>
                     <Link to="/admin" className="sidebar-link" onClick={closeMenu}>⚙️ {t('admin')}</Link>
@@ -151,6 +217,18 @@ const Layout = () => {
               <li>
                 <button onClick={handleLogout} className="sidebar-link btn-logout">{t('logout')}</button>
               </li>
+              {logoutError && (
+                <li className="sidebar-error" role="alert">{t('logoutFailed')}</li>
+              )}
+            </>
+          ) : authStatus === 'authenticated' ? (
+            <>
+              <li>
+                <button onClick={handleLogout} className="sidebar-link btn-logout">{t('logout')}</button>
+              </li>
+              {logoutError && (
+                <li className="sidebar-error" role="alert">{t('logoutFailed')}</li>
+              )}
             </>
           ) : (
             <li className="sidebar-auth-row">
@@ -172,6 +250,12 @@ const Layout = () => {
               {t('bannedOn')} {new Date(bannedAt).toLocaleString(language)}
             </div>
           )}
+        </div>
+      )}
+
+      {authStatus === 'authenticated' && profileStatusMessage && (
+        <div className="profile-resolution-notice" role="alert">
+          {profileStatusMessage}
         </div>
       )}
 

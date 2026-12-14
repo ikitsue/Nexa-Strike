@@ -1,4 +1,4 @@
-const { createMediaHandler } = require('./lib/media');
+const { createMediaHandler } = require('../server/media/_media');
 
 const DEFAULT_ORIGINS = [
   'https://nexa-strike.com',
@@ -19,6 +19,15 @@ const getAllowedOrigins = () => {
 
 const mediaHandler = createMediaHandler();
 
+const isVercelDeploymentOrigin = (origin) => {
+  try {
+    const url = new URL(origin);
+    return url.protocol === 'https:' && url.hostname.toLowerCase().endsWith('.vercel.app');
+  } catch {
+    return false;
+  }
+};
+
 module.exports = async (req, res) => {
   res.setHeader('Vary', 'Origin');
   res.setHeader('Cache-Control', 'no-store');
@@ -32,6 +41,9 @@ module.exports = async (req, res) => {
   }
 
   const origin = req.headers.origin;
+  if (process.env.VERCEL_ENV === 'production' && origin && isVercelDeploymentOrigin(origin)) {
+    return res.status(403).json({ error: 'Preview deployments cannot access production media' });
+  }
   if (origin && !allowedOrigins.has(origin)) {
     return res.status(403).json({ error: 'Origin is not allowed' });
   }

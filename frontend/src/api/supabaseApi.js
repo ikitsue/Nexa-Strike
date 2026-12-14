@@ -1,5 +1,13 @@
 import { supabase } from '../lib/supabaseClient';
+import { useAuthStore } from '../store/authStore';
+import { signOutCurrentSession } from '../../../shared/authSession.mjs';
+import { createAuthApiOperations } from '../../../shared/authApiOperations.mjs';
 import { deleteR2Images, uploadImageToR2 } from '../../../shared/r2Media.js';
+import {
+  getCurrentUserProfile,
+  ProfileResolutionError,
+  requireResolvedProfile,
+} from './profileResolution.mjs';
 import { getStoragePublicUrl } from './storageUrls.mjs';
 
 const USER_PROFILE_COLUMNS =
@@ -34,79 +42,9 @@ const uploadLineImage = async (file) => {
 
 // Auth API
 export const authAPI = {
-  register: async (email, password, username, captchaToken) => {
-    try {
-      if (!captchaToken) {
-        throw new Error('Captcha token not found. Please complete the captcha verification.');
-      }
-
-      const { data: authData, error: authError } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          captchaToken,
-          data: {
-            username,
-          },
-        },
-      });
-      if (authError) throw authError;
-
-      if (!authData.session) {
-        return { data: null, token: null, requiresEmailConfirmation: true };
-      }
-
-      // Trigger automatically creates user profile via PostgreSQL trigger
-      // Wait a moment for trigger to execute
-      await new Promise(resolve => setTimeout(resolve, 500));
-
-      // Get user profile that was auto-created by trigger
-      const { data: userData, error: userError } = await supabase
-        .from('users')
-        .select(USER_PROFILE_COLUMNS)
-        .eq('email', email)
-        .single();
-
-      if (userError) throw userError;
-
-      return { data: userData, token: authData.session.access_token };
-    } catch (error) {
-      throw new Error(error.message || 'Registration failed');
-    }
-  },
-
-  login: async (email, password, captchaToken) => {
-    try {
-      if (!captchaToken) {
-        throw new Error('Captcha token not found. Please complete the captcha verification.');
-      }
-
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-        options: { captchaToken },
-      });
-
-      if (error) throw error;
-
-      // Get user profile by email (not by auth ID, since they're different)
-      const { data: userData, error: userError } = await supabase
-        .from('users')
-        .select(USER_PROFILE_COLUMNS)
-        .eq('email', email)
-        .single();
-
-      if (userError) throw userError;
-
-      return { data: userData, token: data.session?.access_token };
-    } catch (error) {
-      throw new Error(error.message || 'Login failed');
-    }
-  },
-
+  ...createAuthApiOperations(supabase),
   logout: async () => {
-    const { error } = await supabase.auth.signOut();
-    if (error) throw error;
+    await signOutCurrentSession(supabase.auth);
   },
 };
 
@@ -378,8 +316,8 @@ export const utilityPointsAPI = {
           oldUrl && Object.prototype.hasOwnProperty.call(updateData, field) && updateData[field] !== oldUrl
         ))
         .map(([, oldUrl]) => oldUrl);
-      await deleteR2Images(supabase, obsoleteImageUrls);
-      return { data: null };
+      const r2Cleanup = await deleteR2Images(supabase, obsoleteImageUrls);
+      return { data: null, r2Cleanup };
     } catch (error) {
       await deleteR2Images(supabase, uploadedR2Images);
       throw new Error(error.message || 'Failed to update utility point');
@@ -401,12 +339,12 @@ export const utilityPointsAPI = {
         .eq('id', pointId);
 
       if (error) throw error;
-      await deleteR2Images(supabase, [
+      const r2Cleanup = await deleteR2Images(supabase, [
         point?.image_url,
         point?.zoom_in_image_url,
         point?.zoom_out_image_url,
       ]);
-      return { success: true };
+      return { success: true, r2Cleanup };
     } catch (error) {
       throw new Error(error.message || 'Failed to delete utility point');
     }
@@ -431,17 +369,7 @@ export const suggestionsAPI = {
 
   create: async (suggestion) => {
     try {
-      const { data: user } = await supabase.auth.getUser();
-      if (!user || !user.user.email) throw new Error('No authenticated user');
-
-      // Get user profile by email to get the INTEGER user_id
-      const { data: userProfile, error: userError } = await supabase
-        .from('users')
-        .select('id')
-        .eq('email', user.user.email)
-        .single();
-
-      if (userError) throw userError;
+      const userProfile = await requireResolvedProfile(supabase);
 
       const { data, error } = await supabase
         .from('suggestions')
@@ -456,12 +384,14 @@ export const suggestionsAPI = {
       if (error) throw error;
       return { data: data[0] };
     } catch (error) {
+      if (error instanceof ProfileResolutionError) throw error;
       throw new Error(error.message || 'Failed to create suggestion');
     }
   },
 
   update: async (id, updates) => {
     try {
+      await requireResolvedProfile(supabase);
       const allowedFields = new Set(['title', 'description', 'map_id', 'utility_type', 'status']);
       if (!updates || Object.keys(updates).some((field) => !allowedFields.has(field))) {
         throw new Error('Unsupported suggestion fields');
@@ -476,12 +406,14 @@ export const suggestionsAPI = {
       if (error) throw error;
       return { data: data[0] };
     } catch (error) {
+      if (error instanceof ProfileResolutionError) throw error;
       throw new Error(error.message || 'Failed to update suggestion');
     }
   },
 
   delete: async (id) => {
     try {
+      await requireResolvedProfile(supabase);
       const { error } = await supabase
         .from('suggestions')
         .delete()
@@ -490,6 +422,7 @@ export const suggestionsAPI = {
       if (error) throw error;
       return { success: true };
     } catch (error) {
+      if (error instanceof ProfileResolutionError) throw error;
       throw new Error(error.message || 'Failed to delete suggestion');
     }
   },
@@ -548,18 +481,22 @@ const loadTicketConversations = async (ticketQuery, includeAuthorUsernames = fal
 };
 
 export const ticketsAPI = {
-  getMine: async () => {
+  getMine: async (authUserId, reporterEmail) => {
     try {
-      const { data: { user }, error: authError } = await supabase.auth.getUser();
-      if (authError) throw authError;
-      if (!user?.email) throw new Error('You must be signed in to fetch your support tickets');
+      if (!authUserId) throw new Error('You must be signed in to fetch your support tickets');
 
-      const emailPattern = user.email.replace(/[\\%_"]/g, '\\$&');
+      const emailPattern = typeof reporterEmail === 'string'
+        ? reporterEmail.replace(/[\\%_"]/g, '\\$&')
+        : '';
+      const ownerFilter = `owner_id.eq.${authUserId}`;
+      const legacyFilter = emailPattern
+        ? `,and(owner_id.is.null,reporter_email.ilike."${emailPattern}")`
+        : '';
       return await loadTicketConversations(
         supabase
           .from('tickets')
           .select('*')
-          .or(`owner_id.eq.${user.id},and(owner_id.is.null,reporter_email.ilike."${emailPattern}")`)
+          .or(`${ownerFilter}${legacyFilter}`)
           .order('updated_at', { ascending: false })
       );
     } catch (error) {
@@ -673,20 +610,12 @@ export const ticketsAPI = {
 
 // Users API
 export const usersAPI = {
-  getProfile: async () => {
+  getProfile: async (requestTicket) => {
     try {
-      const { data: user } = await supabase.auth.getUser();
-      if (!user || !user.user.email) throw new Error('No authenticated user');
-
-      const { data, error } = await supabase
-        .from('users')
-        .select(USER_PROFILE_COLUMNS)
-        .eq('email', user.user.email)
-        .single();
-
-      if (error) throw error;
-      return { data };
+      const data = await getCurrentUserProfile(supabase, requestTicket?.authUserId);
+      return requestTicket ? { data, requestTicket } : { data };
     } catch (error) {
+      if (error instanceof ProfileResolutionError) throw error;
       throw new Error(error.message || 'Failed to fetch profile');
     }
   },
@@ -764,7 +693,77 @@ export const usersAPI = {
 
       if (error) throw error;
       if (!data || data.length === 0) throw new Error('User not found');
-      return { data: data[0] };
+
+      const banResult = { data: data[0] };
+      let profileSync;
+      try {
+        const authStore = useAuthStore.getState();
+        if (banResult.data.id !== authStore.user?.id) {
+          profileSync = { status: 'not_needed' };
+        } else {
+          const requestTicket = authStore.beginProfileSync(authStore.authUserId);
+          if (!requestTicket) {
+            const message = 'Could not start profile synchronization after the ban succeeded.';
+            console.error(message);
+            profileSync = { status: 'failed', message };
+          } else {
+            try {
+              const {
+                data: currentProfile,
+                requestTicket: resolvedTicket,
+              } = await usersAPI.getProfile(requestTicket);
+
+              if (currentProfile && authStore.setUser(currentProfile, resolvedTicket)) {
+                profileSync = { status: 'synchronized' };
+              } else {
+                const invalidated = authStore.invalidateProfile(
+                  'technical_error',
+                  requestTicket.authUserId,
+                  requestTicket,
+                );
+                const status = invalidated ? 'failed' : 'not_applied';
+                const message = 'The current profile response was not applied.';
+                console.error(message, { status });
+                profileSync = { status, message };
+              }
+            } catch (syncError) {
+              let invalidated = false;
+              let invalidationError;
+              try {
+                invalidated = authStore.invalidateProfile(
+                  syncError?.status,
+                  requestTicket.authUserId,
+                  requestTicket,
+                );
+              } catch (error) {
+                invalidationError = error;
+              }
+
+              const status = invalidated || invalidationError ? 'failed' : 'not_applied';
+              const message = syncError instanceof Error
+                ? syncError.message
+                : 'Profile synchronization failed.';
+              console.error(
+                'The ban succeeded, but current profile synchronization failed:',
+                syncError,
+                invalidationError,
+              );
+              profileSync = { status, message };
+            }
+          }
+        }
+      } catch (syncError) {
+        const message = syncError instanceof Error
+          ? syncError.message
+          : 'Profile synchronization failed.';
+        console.error(
+          'The ban succeeded, but current profile synchronization failed:',
+          syncError,
+        );
+        profileSync = { status: 'failed', message };
+      }
+
+      return { ...banResult, profileSync };
     } catch (error) {
       throw new Error(error.message || 'Failed to ban user');
     }
@@ -888,17 +887,7 @@ export const clipsAPI = {
         }
       }
 
-      const { data: user } = await supabase.auth.getUser();
-      if (!user || !user.user.email) throw new Error('No authenticated user');
-
-      // Get user profile by email to get the INTEGER user_id
-      const { data: userProfile, error: userError } = await supabase
-        .from('users')
-        .select('id')
-        .eq('email', user.user.email)
-        .single();
-
-      if (userError) throw userError;
+      const userProfile = await requireResolvedProfile(supabase);
 
       const { data, error } = await supabase
         .from('clips')
@@ -923,6 +912,7 @@ export const clipsAPI = {
       };
     } catch (error) {
       await deleteR2Images(supabase, uploadedR2Images);
+      if (error instanceof ProfileResolutionError) throw error;
       throw new Error(error.message || 'Failed to upload clip');
     }
   },

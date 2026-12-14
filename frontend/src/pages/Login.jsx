@@ -5,6 +5,7 @@ import { authAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
 import { useLanguage } from '../i18n';
 import { localizeApiMessage } from '../../../shared/i18nRuntime';
+import { getProfileResolutionMessage } from '../profileResolutionMessages.mjs';
 import './Auth.css';
 
 const Login = () => {
@@ -15,7 +16,7 @@ const Login = () => {
   const captchaRef = useRef();
   const navigate = useNavigate();
   const { login } = useAuthStore();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   const handleCaptchaChange = (token) => {
     setCaptchaToken(token);
@@ -31,8 +32,19 @@ const Login = () => {
     }
 
     try {
-      const response = await authAPI.login(email, password, captchaToken);
-      await login(response.data, response.token);
+      await authAPI.login(email, password, captchaToken);
+      const profileResolved = await login();
+      if (!profileResolved) {
+        const authState = useAuthStore.getState();
+        const profileMessage = getProfileResolutionMessage(
+          authState.profileStatus,
+          language,
+        );
+        setError(profileMessage || t('loginFailed'));
+        captchaRef.current?.resetCaptcha();
+        setCaptchaToken('');
+        return;
+      }
       navigate('/');
     } catch (err) {
       const errorData = err.response?.data;

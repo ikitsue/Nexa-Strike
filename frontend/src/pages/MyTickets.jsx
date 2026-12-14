@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { isActiveAdminProfile } from '../../../shared/adminAccess.mjs';
 import { ticketsAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
 import { useLanguage } from '../i18n';
 import './AdminTickets.css';
 
 const MyTickets = () => {
-  const { user, authReady } = useAuthStore();
+  const { user, authUserId, authReady, authStatus } = useAuthStore();
   const { t, language } = useLanguage();
   const navigate = useNavigate();
   const [tickets, setTickets] = useState([]);
@@ -16,7 +17,27 @@ const MyTickets = () => {
 
   const loadTickets = useCallback(async () => {
     try {
-      const response = await ticketsAPI.getMine();
+      let timeoutId;
+      const timeout = new Promise((resolve) => {
+        timeoutId = setTimeout(
+          () => resolve({ timedOut: true }),
+          15000,
+        );
+      });
+      const outcome = await Promise.race([
+        ticketsAPI.getMine(authUserId, user?.email).then((response) => ({ timedOut: false, response })),
+        timeout,
+      ]);
+      clearTimeout(timeoutId);
+
+      if (outcome.timedOut) {
+        setTickets([]);
+        setError(t('ticketLoadError'));
+        setLoading(false);
+        return;
+      }
+
+      const { response } = outcome;
       setTickets(response.data);
       setError('');
     } catch (loadError) {
@@ -28,13 +49,14 @@ const MyTickets = () => {
   }, [t]);
 
   useEffect(() => {
-    if (!authReady) return;
-    if (!user) {
+    if (authStatus === 'unauthenticated') {
       navigate('/login', { replace: true });
       return;
     }
-    loadTickets();
-  }, [authReady, loadTickets, navigate, user]);
+    if (authUserId) {
+      loadTickets();
+    }
+  }, [authStatus, authUserId, loadTickets, navigate]);
 
   const handleReply = async (event, ticketId) => {
     event.preventDefault();
@@ -45,7 +67,11 @@ const MyTickets = () => {
     setSavingTicketId(ticketId);
     setError('');
     try {
-      await ticketsAPI.addReply(ticketId, message, user.role === 'admin' ? 'admin' : 'customer');
+      await ticketsAPI.addReply(
+        ticketId,
+        message,
+        isActiveAdminProfile(user) ? 'admin' : 'customer',
+      );
       form.reset();
       await loadTickets();
     } catch (replyError) {
@@ -56,7 +82,7 @@ const MyTickets = () => {
     }
   };
 
-  if (!authReady || !user || loading) {
+  if ((authStatus === 'authenticated' || authUserId) && loading) {
     return <div className="loading">{t('loadingTickets')}</div>;
   }
 

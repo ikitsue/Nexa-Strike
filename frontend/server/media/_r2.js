@@ -13,6 +13,8 @@ const MAX_IMAGE_SIZE = 50 * 1024 * 1024;
 const UPLOAD_URL_TTL_SECONDS = 60;
 const IMAGE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const STAGING_CACHE_CONTROL = 'no-store';
+const PUBLIC_IMAGE_URL = 'https://images.nexa-strike.com';
+const IMAGE_SANITIZER_VERSION = 'exif-gps-stripped-v1';
 const IMAGE_TYPES = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -53,21 +55,28 @@ const getR2Config = (env = process.env) => {
     throw new Error('R2_ENDPOINT must match the Cloudflare account endpoint');
   }
 
-  const publicUrl = new URL(env.R2_PUBLIC_URL);
+  let publicUrl;
+  try {
+    publicUrl = new URL(env.R2_PUBLIC_URL);
+  } catch {
+    throw new Error('R2_PUBLIC_URL must match the canonical public image URL');
+  }
   if (
-    publicUrl.protocol !== 'https:'
+    publicUrl.origin !== PUBLIC_IMAGE_URL
+    || publicUrl.pathname !== '/'
     || publicUrl.username
     || publicUrl.password
     || publicUrl.search
     || publicUrl.hash
+    || ![PUBLIC_IMAGE_URL, `${PUBLIC_IMAGE_URL}/`].includes(env.R2_PUBLIC_URL)
   ) {
-    throw new Error('R2_PUBLIC_URL must be an HTTPS base URL');
+    throw new Error('R2_PUBLIC_URL must match the canonical public image URL');
   }
 
   return {
     endpoint: endpoint.toString().replace(/\/$/, ''),
     bucket: env.R2_BUCKET_NAME,
-    publicUrl: env.R2_PUBLIC_URL.replace(/\/+$/, ''),
+    publicUrl: PUBLIC_IMAGE_URL,
     accessKeyId: env.R2_ACCESS_KEY_ID,
     secretAccessKey: env.R2_SECRET_ACCESS_KEY,
   };
@@ -140,14 +149,19 @@ const createR2Storage = (client, bucket, publicUrl) => ({
   publicUrl: (key) => `${publicUrl}/${key.split('/').map(encodeURIComponent).join('/')}`,
 });
 
-const createPublicImageKey = (stagingKey, secret) => {
+const createPublicImageKey = (stagingKey, secret, sanitizerVersion = IMAGE_SANITIZER_VERSION) => {
   const lastSlash = stagingKey.lastIndexOf('/');
   const extension = path.extname(stagingKey).toLowerCase();
-  if (lastSlash < 0 || !secret || !IMAGE_TYPES[extension]) {
+  if (lastSlash < 0 || !secret || !sanitizerVersion || !IMAGE_TYPES[extension]) {
     throw new Error('Cannot derive a public key from this staging key');
   }
 
-  const id = createHmac('sha256', secret).update(stagingKey).digest().subarray(0, 16);
+  const id = createHmac('sha256', secret)
+    .update(stagingKey)
+    .update('\0')
+    .update(sanitizerVersion)
+    .digest()
+    .subarray(0, 16);
   id[6] = (id[6] & 0x0f) | 0x40;
   id[8] = (id[8] & 0x3f) | 0x80;
   const hex = id.toString('hex');
@@ -231,18 +245,26 @@ const createR2MediaStorageFromEnv = (env = process.env) => {
     headStaging: stagingStorage.head,
     readStagingImage: stagingStorage.readImage,
     deleteStaging: stagingStorage.delete,
-    putPublic: ({ key, bytes, contentType, sha256, stagingKeyHash }) => publicStorage.put({
+    putPublic: ({ key, bytes, contentType, sha256, stagingKeyHash, sanitizerVersion }) => publicStorage.put({
       key,
       bytes,
       contentType,
       cacheControl: IMAGE_CACHE_CONTROL,
-      metadata: { sha256, stagingkeysha256: stagingKeyHash },
+      metadata: {
+        sha256,
+        stagingkeysha256: stagingKeyHash,
+        sanitizerversion: sanitizerVersion,
+      },
       ifNoneMatch: '*',
     }),
     headPublic: publicStorage.head,
     readPublicImage: publicStorage.readImage,
     deletePublic: publicStorage.delete,
-    publicKey: (key) => createPublicImageKey(key, env.R2_PUBLIC_KEY_SECRET),
+    publicKey: (key) => createPublicImageKey(
+      key,
+      env.R2_PUBLIC_KEY_SECRET,
+      IMAGE_SANITIZER_VERSION,
+    ),
     publicUrl: (key) => `${config.publicUrl}/${key.split('/').map(encodeURIComponent).join('/')}`,
   };
 };
@@ -250,6 +272,7 @@ const createR2MediaStorageFromEnv = (env = process.env) => {
 module.exports = {
   IMAGE_TYPES,
   IMAGE_CACHE_CONTROL,
+  IMAGE_SANITIZER_VERSION,
   MAX_IMAGE_SIZE,
   STAGING_CACHE_CONTROL,
   UPLOAD_URL_TTL_SECONDS,

@@ -4,12 +4,12 @@ const {
   MAX_IMAGE_SIZE,
   STAGING_CACHE_CONTROL,
   UPLOAD_URL_TTL_SECONDS,
+  IMAGE_SANITIZER_VERSION,
   createR2MediaStorageFromEnv,
   getAllowedImage,
   IMAGE_TYPES,
-  getR2Config,
-} = require('./r2');
-const { isValidImage } = require('./image');
+} = require('./_r2');
+const { ImageSanitizationError, isValidImage, sanitizeImage } = require('./_image');
 const parseBearerToken = (header) => {
   const match = /^Bearer ([^\s]+)$/.exec(header || '');
   return match ? match[1] : null;
@@ -74,12 +74,49 @@ const isPreconditionFailedError = (error) => (
   || error?.$metadata?.httpStatusCode === 412
 );
 
+const getProviderHttpStatus = (error) => {
+  const status = error?.$metadata?.httpStatusCode;
+  return Number.isInteger(status) && status >= 100 && status <= 599 ? status : null;
+};
+
+const classifyR2Error = (error) => {
+  const status = getProviderHttpStatus(error);
+  if (status >= 400 && status < 500) return 'http_4xx';
+  if (status >= 500) return 'http_5xx';
+  return 'transport_or_unknown';
+};
+
+const logPutRecovery = (event, putError, verificationError) => {
+  const verificationResult = {
+    PUT_ERROR_PUBLIC_VERIFIED: 'valid',
+    PUT_ERROR_PUBLIC_MISSING: 'missing',
+    PUT_ERROR_PUBLIC_INVALID: 'invalid',
+    PUT_ERROR_PUBLIC_UNVERIFIABLE: 'unverifiable',
+  }[event];
+  const details = {
+    event,
+    initialErrorClass: classifyR2Error(putError),
+    verificationResult,
+  };
+  const putStatus = getProviderHttpStatus(putError);
+  if (putStatus !== null) details.initialProviderStatus = putStatus;
+  if (verificationError) {
+    details.verificationErrorClass = classifyR2Error(verificationError);
+    const verificationStatus = getProviderHttpStatus(verificationError);
+    if (verificationStatus !== null) details.verificationProviderStatus = verificationStatus;
+  }
+
+  const log = event === 'PUT_ERROR_PUBLIC_VERIFIED' ? console.warn : console.error;
+  log('R2 ambiguous PUT recovery', details);
+};
+
 const getPublicImageStatus = async ({
   storage,
   key,
   expectedType,
   stagingKeyHash,
   expectedHash,
+  validateImage = isValidImage,
 }) => {
   let metadata;
   try {
@@ -94,6 +131,7 @@ const getPublicImageStatus = async ({
     && metadata.ContentLength <= MAX_IMAGE_SIZE
     && metadata.ContentType === expectedType
     && metadata.Metadata?.stagingkeysha256 === stagingKeyHash
+    && metadata.Metadata?.sanitizerversion === IMAGE_SANITIZER_VERSION
     && /^[a-f0-9]{64}$/i.test(metadata.Metadata?.sha256 || '');
   if (!validMetadata) return 'invalid';
 
@@ -103,55 +141,18 @@ const getPublicImageStatus = async ({
     bytes.length !== metadata.ContentLength
     || sha256 !== metadata.Metadata.sha256
     || (expectedHash && sha256 !== expectedHash)
-    || !await isValidImage(bytes, expectedType)
+    || !await validateImage(bytes, expectedType)
   ) {
     return 'invalid';
   }
   return 'valid';
 };
 
-const deleteUnreferencedImage = async (supabase, storage, key, url) => {
-  const { data: deletionState, error: deletionError } = await supabase.rpc(
-    'begin_r2_image_deletion',
-    { p_url: url },
-  );
-  if (deletionError) {
-    console.error('R2 image deletion authorization failed', { code: deletionError.code });
-    return { statusCode: 503, body: { error: 'Could not safely remove the image' } };
-  }
-  if (deletionState === 'referenced') {
-    return { statusCode: 409, body: { error: 'Image is still in use' } };
-  }
-  if (deletionState === 'completed') {
-    return { statusCode: 200, body: { success: true, alreadyDeleted: true } };
-  }
-  if (!['ready', 'pending'].includes(deletionState)) {
-    console.error('R2 deletion returned an invalid state');
-    return { statusCode: 503, body: { error: 'Could not safely remove the image' } };
-  }
-
-  try {
-    await storage.headPublic(key);
-    await storage.deletePublic(key);
-  } catch (error) {
-    if (!isNotFoundError(error)) throw error;
-  }
-
-  const { data: deletionCompleted, error: completionError } = await supabase.rpc(
-    'complete_r2_image_deletion',
-    { p_url: url },
-  );
-  if (completionError || deletionCompleted !== true) {
-    console.error('R2 image deletion finalization failed', { code: completionError?.code });
-    return { statusCode: 503, body: { error: 'Could not safely remove the image' } };
-  }
-  return { statusCode: 200, body: { success: true } };
-};
-
 const createMediaHandler = ({
   env = process.env,
   createSupabaseClient,
   createStorage = createR2MediaStorageFromEnv,
+  validatePublicImage = isValidImage,
   consumeRateLimit = async (supabase) => {
     const { data, error } = await supabase.rpc('consume_r2_upload_rate_limit');
     if (error) throw error;
@@ -185,23 +186,30 @@ const createMediaHandler = ({
       global: { headers: { Authorization: `Bearer ${token}` } },
     });
     const { data, error } = await supabase.auth.getUser(token);
-    if (error || !data?.user?.id || !data.user.email) {
+    if (error || !data?.user?.id) {
       return res.status(401).json({ error: 'Authentication required' });
     }
     user = data.user;
 
-    const { data: userProfile, error: profileError } = await supabase
-      .from('users')
-      .select('id,role,banned')
-      .eq('email', user.email)
-      .single();
-    if (profileError || !userProfile) {
-      console.error('Media API could not load the authenticated profile', {
-        code: profileError?.code,
+    const { data: profileResult, error: profileError } = await supabase.rpc('get_my_profile');
+    if (profileError) {
+      console.error('Media API could not resolve the authenticated profile', {
+        code: profileError.code,
       });
       return res.status(403).json({ error: 'User profile is unavailable' });
     }
-    profile = userProfile;
+    if (
+      profileResult?.status !== 'resolved'
+      || !profileResult.profile
+      || !['admin', 'user'].includes(profileResult.profile.role)
+      || typeof profileResult.profile.banned !== 'boolean'
+    ) {
+      console.error('Media API profile resolution did not return an authorized profile', {
+        status: profileResult?.status,
+      });
+      return res.status(403).json({ error: 'User profile is unavailable' });
+    }
+    profile = profileResult.profile;
   } catch (error) {
     console.error('Media API authentication failed', { name: error?.name, code: error?.code });
     return res.status(503).json({ error: 'Authentication service unavailable' });
@@ -219,6 +227,25 @@ const createMediaHandler = ({
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return res.status(400).json({ error: 'Invalid request body' });
+  }
+
+  if (body.action === 'delete' || body.action === 'discard') {
+    return res.status(503).json({
+      error: 'R2 image deletion is temporarily disabled; no R2 object was deleted',
+      code: 'R2_DELETION_DISABLED',
+      deleted: false,
+      r2Cleanup: { status: 'not_performed' },
+    });
+  }
+
+  if (
+    env.VERCEL_ENV === 'preview'
+    && ['presign', 'complete'].includes(body.action)
+  ) {
+    return res.status(503).json({
+      error: 'R2 image publication is disabled in Preview deployments',
+      code: 'R2_PREVIEW_PUBLICATION_DISABLED',
+    });
   }
 
   const requireAdmin = (kind) => {
@@ -320,21 +347,16 @@ const createMediaHandler = ({
           key: publicKey,
           expectedType,
           stagingKeyHash,
+          validateImage: validatePublicImage,
         });
         if (publishedStatus === 'valid') {
           return res.status(200).json({ key: publicKey, url: storage.publicUrl(publicKey) });
         }
         if (publishedStatus === 'invalid') {
-          const deletion = await deleteUnreferencedImage(
-            supabase,
-            storage,
-            publicKey,
-            storage.publicUrl(publicKey),
-          );
-          if (deletion.statusCode !== 200) {
-            console.error('Invalid public image cleanup was not completed');
-          }
-          return res.status(503).json({ error: 'Could not verify published image' });
+          return res.status(503).json({
+            error: 'Could not verify published image; no R2 cleanup was performed',
+            r2Cleanup: { status: 'not_performed' },
+          });
         }
         return res.status(404).json({ error: 'Staged image was not found' });
       }
@@ -343,35 +365,86 @@ const createMediaHandler = ({
         && metadata.ContentLength > 0
         && metadata.ContentLength <= MAX_IMAGE_SIZE;
       if (!validSize || metadata.ContentType !== expectedType) {
-        try {
-          await storage.deleteStaging(key);
-        } catch (error) {
-          console.error('Invalid staging image cleanup failed', { name: error?.name, code: error?.code });
-        }
-        return res.status(400).json({ error: 'Uploaded file is not a supported image' });
+        return res.status(400).json({
+          error: 'Uploaded file is not a supported image; staged object was not deleted',
+          r2Cleanup: { status: 'not_performed' },
+        });
       }
 
-      const bytes = await storage.readStagingImage(key);
-      if (bytes.length !== metadata.ContentLength || !await isValidImage(bytes, expectedType)) {
-        try {
-          await storage.deleteStaging(key);
-        } catch (error) {
-          console.error('Invalid staging image cleanup failed', { name: error?.name, code: error?.code });
-        }
-        return res.status(400).json({ error: 'Uploaded file is not a supported image' });
+      const stagedBytes = await storage.readStagingImage(key);
+      if (stagedBytes.length !== metadata.ContentLength) {
+        return res.status(400).json({
+          error: 'Uploaded file is not a supported image; staged object was not deleted',
+          r2Cleanup: { status: 'not_performed' },
+        });
       }
 
-      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      let sanitized;
+      try {
+        sanitized = await sanitizeImage(stagedBytes, expectedType);
+      } catch (error) {
+        if (!(error instanceof ImageSanitizationError)) throw error;
+        if (error.code === 'IMAGE_REENCODE_FAILED') {
+          console.error('R2 image sanitization failed', { code: error.code });
+        }
+        return res.status(error.statusCode).json({
+          error: error.message,
+          code: error.code,
+          r2Cleanup: { status: 'not_performed' },
+        });
+      }
+
+      const sha256 = createHash('sha256').update(sanitized.bytes).digest('hex');
+      const successBody = () => ({
+        key: publicKey,
+        url: storage.publicUrl(publicKey),
+        r2Cleanup: { status: 'not_performed' },
+      });
       try {
         await storage.putPublic({
           key: publicKey,
-          bytes,
-          contentType: expectedType,
+          bytes: sanitized.bytes,
+          contentType: sanitized.contentType,
           sha256,
           stagingKeyHash,
+          sanitizerVersion: IMAGE_SANITIZER_VERSION,
         });
       } catch (error) {
-        if (!isPreconditionFailedError(error)) throw error;
+        if (!isPreconditionFailedError(error)) {
+          let publishedStatus;
+          try {
+            publishedStatus = await getPublicImageStatus({
+              storage,
+              key: publicKey,
+              expectedType,
+              stagingKeyHash,
+              expectedHash: sha256,
+              validateImage: validatePublicImage,
+            });
+          } catch (verificationError) {
+            logPutRecovery('PUT_ERROR_PUBLIC_UNVERIFIABLE', error, verificationError);
+            return res.status(503).json({
+              error: 'Could not publish or verify uploaded image; no R2 cleanup was performed',
+              r2Cleanup: { status: 'not_performed' },
+            });
+          }
+
+          if (publishedStatus === 'valid') {
+            logPutRecovery('PUT_ERROR_PUBLIC_VERIFIED', error);
+            return res.status(200).json(successBody());
+          }
+
+          logPutRecovery(
+            publishedStatus === 'missing'
+              ? 'PUT_ERROR_PUBLIC_MISSING'
+              : 'PUT_ERROR_PUBLIC_INVALID',
+            error,
+          );
+          return res.status(503).json({
+            error: 'Could not publish or verify uploaded image; no R2 cleanup was performed',
+            r2Cleanup: { status: 'not_performed' },
+          });
+        }
       }
 
       const publishedStatus = await getPublicImageStatus({
@@ -380,99 +453,21 @@ const createMediaHandler = ({
         expectedType,
         stagingKeyHash,
         expectedHash: sha256,
+        validateImage: validatePublicImage,
       });
       if (publishedStatus !== 'valid') {
-        if (publishedStatus === 'invalid') {
-          const deletion = await deleteUnreferencedImage(
-            supabase,
-            storage,
-            publicKey,
-            storage.publicUrl(publicKey),
-          );
-          if (deletion.statusCode !== 200) {
-            console.error('Unverified public image cleanup was not completed');
-          }
-        }
-        return res.status(503).json({ error: 'Could not verify published image' });
+        return res.status(503).json({
+          error: 'Could not verify published image; no R2 cleanup was performed',
+          r2Cleanup: { status: 'not_performed' },
+        });
       }
-
-      try {
-        await storage.deleteStaging(key);
-      } catch (error) {
-        console.error('Published image staging cleanup failed', { name: error?.name, code: error?.code });
-      }
-      return res.status(200).json({ key: publicKey, url: storage.publicUrl(publicKey) });
+      return res.status(200).json(successBody());
     } catch (error) {
       console.error('R2 image verification failed', { name: error?.name, code: error?.code });
-      return res.status(503).json({ error: 'Could not verify uploaded image' });
-    }
-  }
-
-  if (body.action === 'delete' || body.action === 'discard') {
-    let key;
-    let url;
-    let publicUrl;
-    let keyInfo;
-    if (body.action === 'discard') {
-      key = body.key;
-      keyInfo = typeof key === 'string' ? getKeyInfo(key) : null;
-      if (!keyInfo || keyInfo.ownerId !== user.id) {
-        return res.status(403).json({ error: 'Image upload is not owned by this user' });
-      }
-      if (!requireAdmin(keyInfo.kind)) return undefined;
-    } else {
-      try {
-        publicUrl = getR2Config(env).publicUrl;
-      } catch (error) {
-        console.error('R2 deletion is not configured', { name: error?.name });
-        return res.status(503).json({ error: 'Media service is not configured' });
-      }
-      key = extractPublicKey(body.url, publicUrl);
-      keyInfo = key && getKeyInfo(key);
-      if (!keyInfo && !(key && isLegacyImageKey(key))) {
-        return res.status(400).json({ error: 'Invalid image reference' });
-      }
-      const ownerClip = keyInfo?.kind === 'clip' && keyInfo.ownerId === user.id;
-      if (profile.role !== 'admin' && !ownerClip) {
-        return res.status(403).json({ error: 'Admin access required' });
-      }
-      url = body.url;
-    }
-
-    try {
-      const storage = createStorage(env);
-      if (body.action === 'discard') {
-        await storage.deleteStaging(key);
-        const publicKey = storage.publicKey(key);
-        try {
-          await storage.headPublic(publicKey);
-        } catch (error) {
-          if (isNotFoundError(error)) return res.status(200).json({ success: true });
-          throw error;
-        }
-
-        const deletion = await deleteUnreferencedImage(
-          supabase,
-          storage,
-          publicKey,
-          storage.publicUrl(publicKey),
-        );
-        if (deletion.statusCode === 409) {
-          return res.status(200).json({ success: true });
-        }
-        return res.status(deletion.statusCode).json(deletion.body);
-      }
-
-      const canonicalUrl = storage.publicUrl(key);
-      if (url !== canonicalUrl) {
-        return res.status(400).json({ error: 'Invalid image reference' });
-      }
-      url = canonicalUrl;
-      const result = await deleteUnreferencedImage(supabase, storage, key, url);
-      return res.status(result.statusCode).json(result.body);
-    } catch (error) {
-      console.error('R2 image deletion failed', { name: error?.name, code: error?.code });
-      return res.status(503).json({ error: 'Could not remove the image' });
+      return res.status(503).json({
+        error: 'Could not publish or verify uploaded image; no R2 cleanup was performed',
+        r2Cleanup: { status: 'not_performed' },
+      });
     }
   }
 

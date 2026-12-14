@@ -1,12 +1,22 @@
-const { app, BrowserWindow, Menu, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, shell } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const {
+  attachNavigationPolicy,
+} = require('./navigationPolicy');
+const {
+  monitorDevelopmentServer,
+  registerAppServerShutdown,
+  startOwnedViteServer,
+} = require('./developmentServer');
 
 let mainWindow;
 let localServer;
 let localServerUrl;
+let localViteServerUrl;
+let stopLocalViteServer;
 let updateStatus = { status: 'idle' };
 
 const isMainWindowSender = (event) => mainWindow && event.sender === mainWindow.webContents;
@@ -177,17 +187,54 @@ const startLocalServer = () => {
       });
     });
 
-    localServer.once('error', reject);
-    localServer.listen(localAppPort, '127.0.0.1', () => {
-      localServer.removeListener('error', reject);
+    const server = localServer;
+    const onError = (error) => {
+      server.removeListener('listening', onListening);
+      if (localServer === server) localServer = undefined;
+      reject(error);
+    };
+    const onListening = () => {
+      server.removeListener('error', onError);
       localServerUrl = `http://127.0.0.1:${localAppPort}/`;
       resolve(localServerUrl);
-    });
+    };
+
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(localAppPort, '127.0.0.1');
   });
+};
+
+const startLocalViteServer = async () => {
+  if (localViteServerUrl) return localViteServerUrl;
+
+  const { createServer } = require('vite');
+  const ownedServer = await startOwnedViteServer({
+    createServer,
+    configFile: path.resolve(__dirname, '../vite.config.js'),
+    root: path.resolve(__dirname, '..'),
+  });
+
+  localViteServerUrl = ownedServer.url;
+  stopLocalViteServer = monitorDevelopmentServer(ownedServer.server, () => {
+    localViteServerUrl = undefined;
+    stopLocalViteServer = undefined;
+    console.error('The NexaStrike Vite development server stopped unexpectedly.');
+    app.quit();
+  });
+  return localViteServerUrl;
 };
 
 const createWindow = async () => {
   Menu.setApplicationMenu(null);
+
+  if (process.env.ELECTRON_START_URL) {
+    console.warn('Ignoring ELECTRON_START_URL; NexaStrike owns its development server.');
+  }
+  const useOwnedViteServer = !app.isPackaged && process.env.NEXASTRIKE_ELECTRON_DEV === '1';
+  const startUrl = useOwnedViteServer
+    ? await startLocalViteServer()
+    : await startLocalServer();
 
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -197,19 +244,26 @@ const createWindow = async () => {
     icon: path.join(__dirname, 'nexastrike-icon.ico'),
     webPreferences: {
       nodeIntegration: false,
+      nodeIntegrationInSubFrames: false,
       contextIsolation: true,
       preload: path.join(__dirname, 'preload.js'),
       sandbox: true,
     },
   });
+  attachNavigationPolicy(
+    mainWindow.webContents,
+    startUrl,
+    (url) => shell.openExternal(url),
+    (error) => console.error('Unable to open external URL:', error),
+  );
+
   const sendMaximizeState = () => {
     mainWindow.webContents.send('window:maximize-state', mainWindow.isMaximized());
   };
   mainWindow.on('maximize', sendMaximizeState);
   mainWindow.on('unmaximize', sendMaximizeState);
 
-  const startUrl = process.env.ELECTRON_START_URL;
-  await mainWindow.loadURL(startUrl || await startLocalServer());
+  await mainWindow.loadURL(startUrl);
 };
 
 if (app.requestSingleInstanceLock()) {
@@ -240,9 +294,50 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('before-quit', () => {
-  localServer?.close();
+const closeHttpServer = (server) => new Promise((resolve, reject) => {
+  if (!server.listening) {
+    resolve();
+    return;
+  }
+  server.close((error) => (error ? reject(error) : resolve()));
 });
+
+const closeAppServers = async () => {
+  const errors = [];
+  const stopViteServer = stopLocalViteServer;
+  stopLocalViteServer = undefined;
+  localViteServerUrl = undefined;
+
+  if (stopViteServer) {
+    try {
+      await stopViteServer();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+
+  const server = localServer;
+  localServer = undefined;
+  localServerUrl = undefined;
+  if (server) {
+    try {
+      await closeHttpServer(server);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) {
+    throw new AggregateError(errors, 'One or more NexaStrike local servers could not be closed');
+  }
+};
+
+registerAppServerShutdown(
+  app,
+  closeAppServers,
+  (error) => console.error('Failed to close NexaStrike local servers:', error),
+);
 
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) {

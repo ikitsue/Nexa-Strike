@@ -40,7 +40,10 @@ const Register = () => {
         return;
       }
 
-      await login();
+      const profileResolved = await login();
+      if (!profileResolved) {
+        throw new Error('Authenticated profile could not be resolved');
+      }
       navigate('/');
     } catch (err) {
       const errorData = err.response?.data;
