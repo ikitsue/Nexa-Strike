@@ -57,6 +57,8 @@ export const createAuthStore = ({
   let hydrationId = 0;
   let authGeneration = 0;
   let profileRequestGeneration = 0;
+  let pendingHydrationKey = null;
+  let pendingHydrationPromise = null;
 
   const isProfileRequestTicket = (ticket) => (
     isValidAuthUserId(ticket?.authUserId)
@@ -120,6 +122,8 @@ export const createAuthStore = ({
     hydrationId += 1;
     authGeneration += 1;
     profileRequestGeneration += 1;
+    pendingHydrationKey = null;
+    pendingHydrationPromise = null;
     storage.persistSession(null, null);
     set({
       user: null,
@@ -167,7 +171,7 @@ export const createAuthStore = ({
     return true;
   };
 
-  const hydrateSession = async (session, expectedAuthGeneration, requestId) => {
+  const hydrateSessionResolution = async (session, expectedAuthGeneration, requestId) => {
     const operationAuthGeneration = expectedAuthGeneration ?? authGeneration;
     const operationRequestId = requestId ?? ++profileRequestGeneration;
     if (
@@ -244,6 +248,37 @@ export const createAuthStore = ({
     }
   };
 
+  const hydrateSession = (session, expectedAuthGeneration, requestId, forceResolution = false) => {
+    if (!session?.access_token || forceResolution) {
+      if (forceResolution) {
+        return hydrateSessionResolution(session, expectedAuthGeneration, requestId);
+      }
+      return hydrateSessionResolution(session, expectedAuthGeneration, requestId);
+    }
+
+    if (
+      pendingHydrationKey === session.access_token
+      && pendingHydrationPromise
+    ) {
+      return pendingHydrationPromise;
+    }
+
+    pendingHydrationKey = session.access_token;
+    const resolutionPromise = hydrateSessionResolution(
+      session,
+      expectedAuthGeneration,
+      requestId,
+    );
+    pendingHydrationPromise = resolutionPromise;
+    resolutionPromise.finally(() => {
+      if (pendingHydrationPromise === resolutionPromise) {
+        pendingHydrationKey = null;
+        pendingHydrationPromise = null;
+      }
+    });
+    return resolutionPromise;
+  };
+
   const initializeAuth = async () => {
     const operationAuthGeneration = authGeneration;
     const requestId = ++profileRequestGeneration;
@@ -284,7 +319,7 @@ export const createAuthStore = ({
       ) {
         return false;
       }
-      return await hydrateSession(session, operationAuthGeneration, requestId);
+      return await hydrateSession(session, operationAuthGeneration, requestId, true);
     } catch (error) {
       if (
         operationAuthGeneration !== authGeneration
@@ -404,6 +439,10 @@ export const createAuthStore = ({
 
     const currentState = get();
     const identityChanged = currentState.authUserId !== session.user.id;
+    const sameSession = (
+      !identityChanged
+      && currentState.token === session.access_token
+    );
     storage.persistSession(identityChanged ? null : currentState.user, session.access_token);
     set({
       user: identityChanged ? null : currentState.user,
@@ -414,9 +453,11 @@ export const createAuthStore = ({
       profileStatus: identityChanged ? 'loading' : currentState.profileStatus,
     });
 
-    scheduleHydration(() => {
-      void hydrateSession(session, operationAuthGeneration, requestId);
-    });
+    if (!sameSession) {
+      scheduleHydration(() => {
+        void hydrateSession(session, operationAuthGeneration, requestId);
+      });
+    }
   });
 
   return {

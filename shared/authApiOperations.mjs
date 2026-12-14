@@ -1,24 +1,9 @@
-import {
-  isValidAuthUserId,
-  ProfileResolutionError,
-  requireResolvedProfile,
-} from './profileResolution.mjs';
-
 const requireAccessToken = (accessToken) => {
   if (typeof accessToken !== 'string' || accessToken.trim() === '') {
     throw new Error('Authenticated session is unavailable');
   }
 
   return accessToken;
-};
-
-const resolveSessionProfile = async (supabase, session) => {
-  const expectedAuthUserId = session?.user?.id;
-  if (!isValidAuthUserId(expectedAuthUserId)) {
-    throw new ProfileResolutionError('technical_error');
-  }
-
-  return requireResolvedProfile(supabase, expectedAuthUserId);
 };
 
 export const createAuthApiOperations = (supabase) => ({
@@ -45,11 +30,8 @@ export const createAuthApiOperations = (supabase) => ({
       }
 
       const accessToken = requireAccessToken(authData.session.access_token);
-      const userData = await resolveSessionProfile(supabase, authData.session);
-
-      return { data: userData, token: accessToken };
+      return { data: null, token: accessToken };
     } catch (error) {
-      if (error instanceof ProfileResolutionError) throw error;
       throw new Error(error.message || 'Registration failed');
     }
   },
@@ -69,12 +51,8 @@ export const createAuthApiOperations = (supabase) => ({
       if (error) throw error;
 
       const accessToken = requireAccessToken(data?.session?.access_token);
-
-      const userData = await resolveSessionProfile(supabase, data.session);
-
-      return { data: userData, token: accessToken };
+      return { data: null, token: accessToken };
     } catch (error) {
-      if (error instanceof ProfileResolutionError) throw error;
       throw new Error(error.message || 'Login failed');
     }
   },

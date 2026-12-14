@@ -115,14 +115,14 @@ for (const operation of operations) {
     }
   });
 
-  test(`${operation} returns the profile and token for its stable Auth session`, async () => {
+  test(`${operation} returns the Auth session and token without profile resolution`, async () => {
     const { calls, invoke } = createHarness({ operation });
 
-    assert.deepEqual(await invoke(), { data: PROFILE_A, token: 'token-a' });
+    assert.deepEqual(await invoke(), { data: null, token: 'token-a' });
     assert.equal(calls.signIn, operation === 'login' ? 1 : 0);
     assert.equal(calls.signUp, operation === 'register' ? 1 : 0);
-    assert.equal(calls.getUser, 2);
-    assert.deepEqual(calls.rpc, [['get_my_profile']]);
+    assert.equal(calls.getUser, 0);
+    assert.deepEqual(calls.rpc, []);
   });
 
   if (operation === 'login') {
@@ -137,93 +137,6 @@ for (const operation of operations) {
       assert.deepEqual(calls.rpc, []);
     });
   }
-
-  test(`${operation} rejects when Auth is already a different identity`, async () => {
-    const { calls, invoke } = createHarness({
-      operation,
-      authUserResults: [authUser(AUTH_USER_B)],
-    });
-
-    await rejectsWithTechnicalError(invoke());
-    assert.equal(calls.getUser, 1);
-    assert.deepEqual(calls.rpc, []);
-  });
-
-  test(`${operation} rejects when Auth changes during profile resolution`, async () => {
-    let finishRpc;
-    let markRpcStarted;
-    const rpcStarted = new Promise((resolve) => {
-      markRpcStarted = resolve;
-    });
-    const pendingRpc = new Promise((resolve) => {
-      finishRpc = resolve;
-    });
-    const { calls, invoke } = createHarness({
-      operation,
-      authUserResults: [authUser(AUTH_USER_A), authUser(AUTH_USER_B)],
-      rpcResult: () => {
-        markRpcStarted();
-        return pendingRpc;
-      },
-    });
-
-    const request = invoke();
-    await rpcStarted;
-    finishRpc(resolvedRpc(PROFILE_A));
-    await rejectsWithTechnicalError(request);
-
-    assert.equal(calls.getUser, 2);
-    assert.deepEqual(calls.rpc, [['get_my_profile']]);
-  });
-
-  test(`${operation} rejects a session without a valid Auth UUID before resolution`, async () => {
-    for (const invalidAuthUserId of [undefined, 'not-a-uuid']) {
-      const { calls, invoke } = createHarness({
-        operation,
-        authResult: {
-          data: { session: sessionFor(invalidAuthUserId) },
-          error: null,
-        },
-      });
-
-      await rejectsWithTechnicalError(invoke());
-      assert.equal(calls.getUser, 0);
-      assert.deepEqual(calls.rpc, []);
-    }
-  });
-
-  test(`${operation} rejects Auth lookup errors before and after the RPC`, async () => {
-    const authError = new Error('Auth lookup failed');
-    const beforeRpc = createHarness({
-      operation,
-      authUserResults: [{ data: { user: null }, error: authError }],
-    });
-    await rejectsWithTechnicalError(beforeRpc.invoke());
-    assert.equal(beforeRpc.calls.getUser, 1);
-    assert.deepEqual(beforeRpc.calls.rpc, []);
-
-    const afterRpc = createHarness({
-      operation,
-      authUserResults: [
-        authUser(AUTH_USER_A),
-        { data: { user: null }, error: authError },
-      ],
-    });
-    await rejectsWithTechnicalError(afterRpc.invoke());
-    assert.equal(afterRpc.calls.getUser, 2);
-    assert.deepEqual(afterRpc.calls.rpc, [['get_my_profile']]);
-  });
-
-  test(`${operation} rejects RPC failures without returning a profile or token`, async () => {
-    const { calls, invoke } = createHarness({
-      operation,
-      rpcResult: { data: null, error: new Error('RPC failed') },
-    });
-
-    await rejectsWithTechnicalError(invoke());
-    assert.equal(calls.getUser, 2);
-    assert.deepEqual(calls.rpc, [['get_my_profile']]);
-  });
 }
 
 test('register without a session preserves the email-confirmation result and skips resolution', async () => {

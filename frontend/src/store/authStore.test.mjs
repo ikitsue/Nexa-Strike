@@ -138,6 +138,57 @@ const startConcurrentRefreshes = async () => {
   return { harness, pendingR1, pendingR2, refreshR1, refreshR2 };
 };
 
+test('reconciliation_required preserves Auth and avoids a duplicate hydration RPC', async () => {
+  const harness = createHarness({
+    session: sessionFor(AUTH_USER_A, 'token-a'),
+    rpcResponses: [
+      {
+        data: { status: 'reconciliation_required', profile: null, reason: 'legacy_profile_unlinked' },
+        error: null,
+      },
+      rpcResolved(PROFILE_A),
+    ],
+  });
+
+  await waitFor(() => harness.store.getState().profileStatus === 'reconciliation_required');
+
+  const state = harness.store.getState();
+  assert.equal(state.authStatus, 'authenticated');
+  assert.equal(state.profileStatus, 'reconciliation_required');
+  assert.equal(state.user, null);
+  assert.equal(harness.rpcCalls.length, 1);
+
+  harness.changeAuthState(sessionFor(AUTH_USER_A, 'token-a'));
+  assert.equal(harness.scheduledHydrations.length, 0);
+  assert.equal(harness.rpcCalls.length, 1);
+
+  await harness.store.getState().login();
+  await waitFor(() => harness.store.getState().profileStatus === 'resolved');
+  assert.equal(harness.rpcCalls.length, 2);
+  assert.equal(harness.store.getState().user?.id, PROFILE_A.id);
+});
+
+test('refreshSession bypasses reconciliation and refreshes profile resolution', async () => {
+  const harness = createHarness({
+    session: sessionFor(AUTH_USER_A, 'token-a'),
+    rpcResponses: [
+      {
+        data: { status: 'reconciliation_required', profile: null, reason: 'legacy_profile_unlinked' },
+        error: null,
+      },
+      rpcResolved(PROFILE_A),
+    ],
+  });
+
+  await waitFor(() => harness.store.getState().profileStatus === 'reconciliation_required');
+  await harness.store.getState().refreshSession();
+  await waitFor(() => harness.store.getState().profileStatus === 'resolved');
+
+  assert.equal(harness.rpcCalls.length, 2);
+  assert.equal(harness.store.getState().authStatus, 'authenticated');
+  assert.equal(harness.store.getState().user?.id, PROFILE_A.id);
+});
+
 test('invalidates A synchronously when B arrives before B hydration starts', async () => {
   const pendingA = deferred();
   const pendingB = deferred();
