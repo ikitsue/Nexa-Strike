@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(17);
+SELECT plan(18);
 \ir fixtures/jwt_claim_compatibility.sql
 
 INSERT INTO auth.users (
@@ -131,6 +131,18 @@ SELECT ok(
 SELECT ok(
   has_table_privilege('authenticated', 'public.ticket_messages', 'INSERT'),
   'signed-in users can submit replies subject to row policies'
+);
+SELECT is(
+  (
+    SELECT count(*)::integer
+    FROM pg_catalog.pg_policy AS policy
+    WHERE policy.polrelid = 'public.ticket_messages'::regclass
+      AND policy.polcmd = 'a'
+      AND policy.polpermissive
+      AND policy.polroles = ARRAY[pg_catalog.to_regrole('authenticated')::oid]
+  ),
+  1,
+  'customer and administrator replies share one permissive insert policy'
 );
 
 SET LOCAL ROLE authenticated;

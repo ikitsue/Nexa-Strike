@@ -42,8 +42,8 @@ SELECT throws_ok(
 DROP TABLE public.comments;
 ALTER TABLE public.comments_contract_original RENAME TO comments;
 
-DROP POLICY "admins can select all users" ON public.users;
-CREATE POLICY "admins can select all users"
+DROP POLICY "users can select own row" ON public.users;
+CREATE POLICY "users can select own row"
   ON public.users AS RESTRICTIVE FOR UPDATE TO anon
   USING (true)
   WITH CHECK (true);
@@ -53,21 +53,21 @@ SELECT throws_ok(
   NULL,
   'a same-named policy with divergent command, role, expressions, and permissive mode blocks validation'
 );
-DROP POLICY "admins can select all users" ON public.users;
-CREATE POLICY "admins can select all users"
+DROP POLICY "users can select own row" ON public.users;
+CREATE POLICY "users can select own row"
   ON public.users FOR SELECT TO authenticated
-  USING ((SELECT private.is_admin()));
+  USING (id = (SELECT private.current_profile_id()) OR (SELECT private.is_admin()));
 
-DROP POLICY "admins can select all users" ON public.users;
+DROP POLICY "users can select own row" ON public.users;
 SELECT throws_ok(
   'SELECT private.assert_nexa_profile_policy_contract()',
   '55000',
   NULL,
-  'a missing administrator policy blocks validation'
+  'a missing own-row and administrator policy blocks validation'
 );
-CREATE POLICY "admins can select all users"
+CREATE POLICY "users can select own row"
   ON public.users FOR SELECT TO authenticated
-  USING ((SELECT private.is_admin()));
+  USING (id = (SELECT private.current_profile_id()) OR (SELECT private.is_admin()));
 
 CREATE POLICY "unexpected_policy_contract_test"
   ON public.comments FOR SELECT TO authenticated
