@@ -14,6 +14,7 @@ const THEME_STORAGE_KEY = 'nexastrike-theme';
 const Layout = () => {
   const {
     user,
+    authUserId,
     logout,
     setUser,
     beginProfileSync,
@@ -66,6 +67,42 @@ const Layout = () => {
       cancelled = true;
     };
   }, [user?.id, user?.email, user?.authUserId, setUser, beginProfileSync, invalidateProfile]);
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !authUserId || user) return;
+
+    const requestTicket = beginProfileSync(authUserId);
+    if (!requestTicket) return;
+
+    let cancelled = false;
+
+    const hydrateMissingProfile = async () => {
+      try {
+        const { data, requestTicket: resolvedTicket } = await usersAPI.getProfile(requestTicket);
+        if (!cancelled && data) {
+          setUser(data, resolvedTicket);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          invalidateProfile(error?.status, requestTicket.authUserId, requestTicket);
+        }
+        console.error('Failed to restore user profile after session hydration:', error);
+      }
+    };
+
+    void hydrateMissingProfile();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authStatus,
+    authUserId,
+    user,
+    setUser,
+    beginProfileSync,
+    invalidateProfile,
+  ]);
 
   const closeMenu = () => setMenuOpen(false);
 
