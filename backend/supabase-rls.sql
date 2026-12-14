@@ -1,3 +1,13 @@
+-- This legacy installer is intentionally disabled.
+BEGIN;
+DO $auth_identity_guard$
+BEGIN
+  RAISE EXCEPTION
+    'This installer uses email-based profile matching and treats banned NULL as active; use the UID-based migration chain instead';
+END;
+$auth_identity_guard$;
+
+/*
 -- Supabase RLS policies for NexaStrike
 -- Apply this SQL in your Supabase database after creating the tables.
 -- It is designed to limit direct client access to only what is necessary.
@@ -463,3 +473,4 @@ USING (
 -- For Supabase storage, keep buckets "maps", "utility-points" and "clips" private whenever possible.
 -- Use signed URLs for frontend access instead of public bucket paths.
 -- If you must make a bucket public, ensure only the minimal necessary files are exposed.
+*/

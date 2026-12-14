@@ -8,6 +8,7 @@ const Maps = () => {
   const { t } = useLanguage();
   const [maps, setMaps] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const handleMapImageError = (event, imagePath) => {
     const image = event.currentTarget;
     const fallbackUrls = getFileUrlFallbacks(imagePath)
@@ -31,6 +32,7 @@ const Maps = () => {
         setMaps(response.data);
       } catch (error) {
         console.error('Error fetching maps:', error);
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
@@ -40,6 +42,16 @@ const Maps = () => {
   }, []);
 
   if (loading) return <div className="loading">{t('loadingMaps')}</div>;
+  if (loadError) {
+    return (
+      <div className="home">
+        <div className="home-header">
+          <h1>{t('maps')}</h1>
+        </div>
+        <p role="alert">{t('mapsLoadError')}</p>
+      </div>
+    );
+  }
 
   // Séparer les maps par catégorie (comparaison insensible à la casse)
   const officialMaps = maps.filter(map => mapPool.includes(map.name.toLowerCase()));

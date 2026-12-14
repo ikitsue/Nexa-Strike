@@ -2,6 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getFileUrl, getFileUrlFallbacks, mapsAPI, utilityPointsAPI } from '../api/supabaseApi';
 import { useLanguage } from '../i18n';
+import {
+  getLocalStorageKeys,
+  readLocalStorage,
+  writeLocalStorage,
+} from '../../../shared/browserStorage.mjs';
 import ImageLightbox from '../components/ImageLightbox';
 import './UtilityDatabase.css';
 
@@ -13,12 +18,12 @@ const bookmarkStoragePrefix = 'nexastrike-utility-bookmark-';
 const getBookmarkKey = (point) => `${bookmarkStoragePrefix}${point.map_id}-${point.id}`;
 
 const readBookmarkedKeys = () => new Set(
-  Object.keys(localStorage)
-    .filter((key) => key.startsWith(bookmarkStoragePrefix) && localStorage.getItem(key) === 'true'),
+  getLocalStorageKeys()
+    .filter((key) => key.startsWith(bookmarkStoragePrefix) && readLocalStorage(key) === 'true'),
 );
 
 const readPreferences = () => {
-  const savedPreferences = localStorage.getItem(preferencesStorageKey);
+  const savedPreferences = readLocalStorage(preferencesStorageKey);
   if (!savedPreferences) return null;
 
   try {
@@ -159,7 +164,7 @@ const UtilityDatabase = () => {
   useEffect(() => {
     if (!mapsLoaded) return;
 
-    localStorage.setItem(
+    writeLocalStorage(
       preferencesStorageKey,
       JSON.stringify({
         mapIds: selectedMapIds,
@@ -258,7 +263,10 @@ const UtilityDatabase = () => {
     const isBookmarked = bookmarkedKeys.has(bookmarkKey);
 
     try {
-      localStorage.setItem(bookmarkKey, String(!isBookmarked));
+      if (!writeLocalStorage(bookmarkKey, String(!isBookmarked))) {
+        setBookmarkError(true);
+        return;
+      }
       setBookmarkError(false);
       setBookmarkedKeys((current) => {
         const next = new Set(current);

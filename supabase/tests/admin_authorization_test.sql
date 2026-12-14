@@ -1,10 +1,51 @@
 BEGIN;
-SELECT plan(17);
+SELECT plan(16);
+\ir fixtures/jwt_claim_compatibility.sql
 
-INSERT INTO public.users (email, username, role)
+INSERT INTO auth.users (
+  id,
+  instance_id,
+  aud,
+  role,
+  email,
+  encrypted_password,
+  email_confirmed_at,
+  raw_app_meta_data,
+  raw_user_meta_data,
+  created_at,
+  updated_at
+)
 VALUES
-  ('rls-normal@example.invalid', 'rls_normal_user', 'user'),
-  ('rls-admin@example.invalid', 'rls_admin_user', 'admin');
+  (
+    '10000000-0000-0000-0000-000000000001',
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    'authenticated',
+    'authenticated',
+    'rls-normal@example.invalid',
+    '',
+    pg_catalog.now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    '{"username":"rls_normal_user"}'::jsonb,
+    pg_catalog.now(),
+    pg_catalog.now()
+  ),
+  (
+    '10000000-0000-0000-0000-000000000002',
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    'authenticated',
+    'authenticated',
+    'rls-admin@example.invalid',
+    '',
+    pg_catalog.now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    '{"username":"rls_admin_user"}'::jsonb,
+    pg_catalog.now(),
+    pg_catalog.now()
+  );
+
+UPDATE public.users
+SET role = 'admin'
+WHERE auth_user_id = '10000000-0000-0000-0000-000000000002';
 
 INSERT INTO public.suggestions (title, description, user_id, status)
 SELECT
@@ -49,7 +90,7 @@ SELECT ok(
 
 SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claims =
-  '{"sub":"10000000-0000-0000-0000-000000000001","email":"rls-normal@example.invalid","role":"authenticated"}';
+  '{"sub":"10000000-0000-0000-0000-000000000001","role":"authenticated"}';
 
 SELECT ok(NOT private.is_admin(), 'regular users are not administrators');
 SELECT is(
@@ -105,7 +146,7 @@ SELECT throws_ok(
 RESET ROLE;
 SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claims =
-  '{"sub":"10000000-0000-0000-0000-000000000002","email":"rls-admin@example.invalid","role":"authenticated"}';
+  '{"sub":"10000000-0000-0000-0000-000000000002","role":"authenticated"}';
 
 SELECT ok(private.is_admin(), 'trusted admin profile is recognized');
 SELECT is(

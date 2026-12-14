@@ -196,6 +196,12 @@
   border-color: rgba(255, 106, 106, 0.22);
 }
 
+.sidebar-error {
+  padding: 0.5rem 0.9rem;
+  color: var(--error);
+  font-size: 0.9rem;
+}
+
 .banned-banner {
   margin: 1rem auto 0;
   max-width: 1240px;
@@ -216,6 +222,17 @@
 .banned-banner__meta {
   font-size: 0.95rem;
   opacity: 0.95;
+}
+
+.profile-resolution-notice {
+  margin: 1rem auto 0;
+  max-width: 1240px;
+  width: calc(100% - 2rem);
+  padding: 1rem 1.1rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--error);
+  border-radius: 12px;
 }
 
 .main-content {

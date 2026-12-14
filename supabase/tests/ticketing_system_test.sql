@@ -1,10 +1,64 @@
 BEGIN;
-SELECT plan(16);
+SELECT plan(17);
+\ir fixtures/jwt_claim_compatibility.sql
 
-INSERT INTO public.users (email, username, role)
+INSERT INTO auth.users (
+  id,
+  instance_id,
+  aud,
+  role,
+  email,
+  encrypted_password,
+  email_confirmed_at,
+  raw_app_meta_data,
+  raw_user_meta_data,
+  created_at,
+  updated_at
+)
 VALUES
-  ('ticket-user@example.invalid', 'ticket_test_user', 'user'),
-  ('ticket-admin@example.invalid', 'ticket_test_admin', 'admin');
+  (
+    '10000000-0000-0000-0000-000000000001',
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    'authenticated',
+    'authenticated',
+    'ticket-user@example.invalid',
+    '',
+    pg_catalog.now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    '{"username":"ticket_test_user"}'::jsonb,
+    pg_catalog.now(),
+    pg_catalog.now()
+  ),
+  (
+    '10000000-0000-0000-0000-000000000002',
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    'authenticated',
+    'authenticated',
+    'ticket-admin@example.invalid',
+    '',
+    pg_catalog.now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    '{"username":"ticket_test_admin"}'::jsonb,
+    pg_catalog.now(),
+    pg_catalog.now()
+  ),
+  (
+    '10000000-0000-0000-0000-000000000003',
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    'authenticated',
+    'authenticated',
+    'other-user@example.invalid',
+    '',
+    pg_catalog.now(),
+    '{"provider":"email","providers":["email"]}'::jsonb,
+    '{"username":"ticket_test_other"}'::jsonb,
+    pg_catalog.now(),
+    pg_catalog.now()
+  );
+
+UPDATE public.users
+SET role = 'admin'
+WHERE auth_user_id = '10000000-0000-0000-0000-000000000002';
 
 INSERT INTO public.tickets (
   owner_id, reporter_email, title, message, category, status
@@ -24,6 +78,14 @@ VALUES
     'Ticket owned by another user',
     'Private message',
     'account',
+    'open'
+  ),
+  (
+    NULL,
+    'ticket-user@example.invalid',
+    'Ticket owned by contact email',
+    'Legacy contact-only ticket',
+    'other',
     'open'
   );
 
@@ -77,8 +139,18 @@ SET LOCAL request.jwt.claims =
 
 SELECT is(
   (SELECT count(*) FROM public.tickets),
+  2::bigint,
+  'ticket owners can see owned and verified contact-address tickets'
+);
+SELECT is(
+  (
+    SELECT count(*)
+    FROM public.tickets
+    WHERE owner_id IS NULL
+      AND reporter_email = 'ticket-user@example.invalid'
+  ),
   1::bigint,
-  'ticket owners can see only their own tickets'
+  'the contact-email fallback remains limited to ownerless legacy tickets'
 );
 SELECT is(
   (SELECT count(*) FROM public.ticket_messages),
@@ -138,7 +210,7 @@ SET LOCAL request.jwt.claims =
   '{"sub":"10000000-0000-0000-0000-000000000002","email":"ticket-admin@example.invalid","role":"authenticated"}';
 SELECT is(
   (SELECT count(*) FROM public.tickets),
-  2::bigint,
+  3::bigint,
   'administrators can manage all tickets'
 );
 SELECT is(

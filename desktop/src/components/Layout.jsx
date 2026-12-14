@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, Link } from 'react-router-dom';
+import { isActiveAdminProfile } from '../../../shared/adminAccess.mjs';
 import { useAuthStore } from '../store/authStore';
 import { useLanguage } from '../i18n';
 import { usersAPI } from '../api/supabaseApi';
@@ -66,15 +67,22 @@ const Layout = () => {
   useEffect(() => {
     if (!user?.email && !user?.id) return;
 
+    const { beginProfileSync, invalidateProfile } = useAuthStore.getState();
+    const requestTicket = beginProfileSync(user?.authUserId);
+    if (!requestTicket) return;
+
     let cancelled = false;
 
     const syncUser = async () => {
       try {
-        const { data } = await usersAPI.getProfile();
+        const { data, requestTicket: resolvedTicket } = await usersAPI.getProfile(requestTicket);
         if (!cancelled && data) {
-          setUser(data);
+          setUser(data, resolvedTicket);
         }
       } catch (error) {
+        if (!cancelled) {
+          invalidateProfile(error?.status, requestTicket.authUserId, requestTicket);
+        }
         console.error('Failed to sync user info:', error);
       }
     };
@@ -84,7 +92,7 @@ const Layout = () => {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, user?.email, setUser]);
+  }, [user?.id, user?.email, user?.authUserId, setUser]);
 
   const closeMenu = () => setMenuOpen(false);
 
@@ -228,7 +236,7 @@ const Layout = () => {
           </li>
           {user ? (
             <>
-              {user.role === 'admin' && (
+              {isActiveAdminProfile(user) && (
                 <>
                   <li>
                     <Link to="/admin" className="sidebar-link" onClick={closeMenu}>⚙️ {t('admin')}</Link>

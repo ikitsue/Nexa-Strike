@@ -5,6 +5,7 @@ import { useAuthStore } from '../store/authStore';
 import { useLanguage } from '../i18n';
 import ImageLightbox from '../components/ImageLightbox';
 import { useCookieConsent } from '../../../shared/consent/CookieConsent';
+import { readLocalStorage, writeLocalStorage } from '../../../shared/browserStorage.mjs';
 import './MapDetail.css';
 
 const utilityColors = {
@@ -53,7 +54,7 @@ const normalizeFilters = (savedFilters) => {
 };
 
 const getMapDetailPreferences = (mapId) => {
-  const savedPreferences = localStorage.getItem(`nexastrike-map-detail-preferences-${mapId}`);
+  const savedPreferences = readLocalStorage(`nexastrike-map-detail-preferences-${mapId}`);
   if (!savedPreferences) {
     return { filters: initialFilters, selectedTeam: 'all' };
   }
@@ -111,6 +112,7 @@ const MapDetail = () => {
   const [youtubeIntroCompletedKey, setYoutubeIntroCompletedKey] = useState(null);
   const [lineImageView, setLineImageView] = useState('zoom_in');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [filters, setFilters] = useState(() => getMapDetailPreferences(id).filters);
   const [zoom, setZoom] = useState(100);
   const [rotation, setRotation] = useState(0);
@@ -154,7 +156,7 @@ const MapDetail = () => {
       return;
     }
 
-    localStorage.setItem(
+    writeLocalStorage(
       `nexastrike-map-detail-preferences-${id}`,
       JSON.stringify({ filters, selectedTeam }),
     );
@@ -162,6 +164,8 @@ const MapDetail = () => {
 
   useEffect(() => {
     const fetchData = async () => {
+      setLoading(true);
+      setLoadError(false);
       try {
         const mapResponse = await mapsAPI.getById(id);
         const fetchedPoints = mapResponse.data?.utility_points || [];
@@ -170,6 +174,7 @@ const MapDetail = () => {
         setSelectedPoint(null);
       } catch (error) {
         console.error('Error fetching map details:', error);
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
@@ -420,6 +425,7 @@ const MapDetail = () => {
   }, []);
 
   if (loading) return <div className="loading">{t('loading')}</div>;
+  if (loadError) return <div className="loading" role="alert">{t('mapDetailLoadError')}</div>;
   if (!map) return <div className="loading">{t('mapNotFound')}</div>;
 
   const normalizeTeam = (team) => {

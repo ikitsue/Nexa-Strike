@@ -7,7 +7,7 @@ const {
   createPublicImageKey,
   getAllowedImage,
   getR2Config,
-} = require('./r2');
+} = require('../../server/media/_r2');
 
 const R2_ENV = {
   CLOUDFLARE_ACCOUNT_ID: '0123456789abcdef0123456789abcdef',
@@ -19,7 +19,7 @@ const R2_ENV = {
   R2_STAGING_BUCKET_NAME: 'nexa-images-staging',
   R2_PUBLIC_KEY_SECRET: 'test-public-key-secret-that-is-long-enough',
   R2_ENDPOINT: 'https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com',
-  R2_PUBLIC_URL: 'https://images.example.com',
+  R2_PUBLIC_URL: 'https://images.nexa-strike.com',
 };
 
 test('requires the exact HTTPS Cloudflare account endpoint', () => {
@@ -35,6 +35,24 @@ test('requires the exact HTTPS Cloudflare account endpoint', () => {
     ...R2_ENV,
     R2_ENDPOINT: `${R2_ENV.R2_ENDPOINT}/?token=unexpected`,
   }), /R2_ENDPOINT/);
+});
+
+test('requires the public image URL to match the SQL deletion contract', () => {
+  assert.equal(getR2Config(R2_ENV).publicUrl, 'https://images.nexa-strike.com');
+  assert.equal(getR2Config({
+    ...R2_ENV,
+    R2_PUBLIC_URL: 'https://images.nexa-strike.com/',
+  }).publicUrl, 'https://images.nexa-strike.com');
+
+  for (const R2_PUBLIC_URL of [
+    'https://images.example.com',
+    'https://staging-images.nexa-strike.com',
+    'https://images.nexa-strike.com/staging',
+    'https://images.nexa-strike.com:8443',
+    'https://user@images.nexa-strike.com',
+  ]) {
+    assert.throws(() => getR2Config({ ...R2_ENV, R2_PUBLIC_URL }), /canonical public image URL/);
+  }
 });
 
 test('accepts only supported image formats and bounded sizes', () => {

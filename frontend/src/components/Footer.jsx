@@ -4,6 +4,7 @@ import { useLanguage } from '../i18n';
 import { useCookieConsent } from '../../../shared/consent/CookieConsent';
 import { achievementsAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
+import { version as appVersion } from '../../package.json';
 import './Footer.css';
 
 const Footer = () => {
@@ -13,7 +14,6 @@ const Footer = () => {
   const [cookieAchievementLoading, setCookieAchievementLoading] = React.useState(false);
   const [cookieAchievementError, setCookieAchievementError] = React.useState(false);
   const currentYear = new Date().getFullYear();
-  const appVersion = window.__APP_VERSION__ || 'dev';
   const { openSettings } = useCookieConsent();
   const handleCookieEgg = async () => {
     if (!authReady || cookieAchievementLoading) return;

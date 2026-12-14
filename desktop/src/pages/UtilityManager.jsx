@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { isActiveAdminProfile } from '../../../shared/adminAccess.mjs';
 import { mapsAPI, getFileUrl, utilityPointsAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -415,13 +416,13 @@ const UtilityManager = () => {
 
   useEffect(() => {
     // Check if user is admin
-    if (!user || user.role !== 'admin') {
+    if (!isActiveAdminProfile(user)) {
       navigate('/');
       return;
     }
 
     fetchMaps();
-  }, [user?.id, user?.role, navigate, fetchMaps]);
+  }, [user?.id, user?.role, user?.banned, navigate, fetchMaps]);
 
   useEffect(() => {
     if (maps.length === 0) return;

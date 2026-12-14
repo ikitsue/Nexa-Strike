@@ -1,5 +1,16 @@
 import { supabase } from '../lib/supabaseClient';
+import { useAuthStore } from '../store/authStore';
+import { createAuthApiOperations } from '../../../shared/authApiOperations.mjs';
 import { deleteR2Images, uploadImageToR2 } from '../../../shared/r2Media.js';
+import {
+  getCurrentUserProfile,
+  ProfileResolutionError,
+  requireResolvedProfile,
+} from '../../../shared/profileResolution.mjs';
+import {
+  getDesktopStoragePublicUrl,
+  getDesktopStoragePublicUrlFallbacks,
+} from './storageUrls.mjs';
 
 const USER_PROFILE_COLUMNS =
   'id,email,username,steam_id,profile_picture,role,banned,ban_reason,banned_at,created_at';
@@ -33,76 +44,7 @@ const uploadLineImage = async (file) => {
 
 // Auth API
 export const authAPI = {
-  register: async (email, password, username, captchaToken) => {
-    try {
-      if (!captchaToken) {
-        throw new Error('Captcha token not found. Please complete the captcha verification.');
-      }
-
-      const { data: authData, error: authError } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          captchaToken,
-          data: {
-            username,
-          },
-        },
-      });
-      if (authError) throw authError;
-
-      if (!authData.session) {
-        return { data: null, token: null, requiresEmailConfirmation: true };
-      }
-
-      // Trigger automatically creates user profile via PostgreSQL trigger
-      // Wait a moment for trigger to execute
-      await new Promise(resolve => setTimeout(resolve, 500));
-
-      // Get user profile that was auto-created by trigger
-      const { data: userData, error: userError } = await supabase
-        .from('users')
-        .select(USER_PROFILE_COLUMNS)
-        .eq('email', email)
-        .single();
-
-      if (userError) throw userError;
-
-      return { data: userData, token: authData.session.access_token };
-    } catch (error) {
-      throw new Error(error.message || 'Registration failed');
-    }
-  },
-
-  login: async (email, password, captchaToken) => {
-    try {
-      if (!captchaToken) {
-        throw new Error('Captcha token not found. Please complete the captcha verification.');
-      }
-
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-        options: { captchaToken },
-      });
-
-      if (error) throw error;
-
-      // Get user profile by email (not by auth ID, since they're different)
-      const { data: userData, error: userError } = await supabase
-        .from('users')
-        .select(USER_PROFILE_COLUMNS)
-        .eq('email', email)
-        .single();
-
-      if (userError) throw userError;
-
-      return { data: userData, token: data.session?.access_token };
-    } catch (error) {
-      throw new Error(error.message || 'Login failed');
-    }
-  },
-
+  ...createAuthApiOperations(supabase),
   logout: async () => {
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
@@ -430,17 +372,7 @@ export const suggestionsAPI = {
 
   create: async (suggestion) => {
     try {
-      const { data: user } = await supabase.auth.getUser();
-      if (!user || !user.user.email) throw new Error('No authenticated user');
-
-      // Get user profile by email to get the INTEGER user_id
-      const { data: userProfile, error: userError } = await supabase
-        .from('users')
-        .select('id')
-        .eq('email', user.user.email)
-        .single();
-
-      if (userError) throw userError;
+      const userProfile = await requireResolvedProfile(supabase);
 
       const { data, error } = await supabase
         .from('suggestions')
@@ -455,12 +387,14 @@ export const suggestionsAPI = {
       if (error) throw error;
       return { data: data[0] };
     } catch (error) {
+      if (error instanceof ProfileResolutionError) throw error;
       throw new Error(error.message || 'Failed to create suggestion');
     }
   },
 
   update: async (id, updates) => {
     try {
+      await requireResolvedProfile(supabase);
       const allowedFields = new Set(['title', 'description', 'map_id', 'utility_type', 'status']);
       if (!updates || Object.keys(updates).some((field) => !allowedFields.has(field))) {
         throw new Error('Unsupported suggestion fields');
@@ -475,12 +409,14 @@ export const suggestionsAPI = {
       if (error) throw error;
       return { data: data[0] };
     } catch (error) {
+      if (error instanceof ProfileResolutionError) throw error;
       throw new Error(error.message || 'Failed to update suggestion');
     }
   },
 
   delete: async (id) => {
     try {
+      await requireResolvedProfile(supabase);
       const { error } = await supabase
         .from('suggestions')
         .delete()
@@ -489,6 +425,7 @@ export const suggestionsAPI = {
       if (error) throw error;
       return { success: true };
     } catch (error) {
+      if (error instanceof ProfileResolutionError) throw error;
       throw new Error(error.message || 'Failed to delete suggestion');
     }
   },
@@ -672,20 +609,12 @@ export const ticketsAPI = {
 
 // Users API
 export const usersAPI = {
-  getProfile: async () => {
+  getProfile: async (requestTicket) => {
     try {
-      const { data: user } = await supabase.auth.getUser();
-      if (!user || !user.user.email) throw new Error('No authenticated user');
-
-      const { data, error } = await supabase
-        .from('users')
-        .select(USER_PROFILE_COLUMNS)
-        .eq('email', user.user.email)
-        .single();
-
-      if (error) throw error;
-      return { data };
+      const data = await getCurrentUserProfile(supabase, requestTicket?.authUserId);
+      return requestTicket ? { data, requestTicket } : { data };
     } catch (error) {
+      if (error instanceof ProfileResolutionError) throw error;
       throw new Error(error.message || 'Failed to fetch profile');
     }
   },
@@ -763,7 +692,77 @@ export const usersAPI = {
 
       if (error) throw error;
       if (!data || data.length === 0) throw new Error('User not found');
-      return { data: data[0] };
+
+      const banResult = { data: data[0] };
+      let profileSync;
+      try {
+        const authStore = useAuthStore.getState();
+        if (banResult.data.id !== authStore.user?.id) {
+          profileSync = { status: 'not_needed' };
+        } else {
+          const requestTicket = authStore.beginProfileSync(authStore.authUserId);
+          if (!requestTicket) {
+            const message = 'Could not start profile synchronization after the ban succeeded.';
+            console.error(message);
+            profileSync = { status: 'failed', message };
+          } else {
+            try {
+              const {
+                data: currentProfile,
+                requestTicket: resolvedTicket,
+              } = await usersAPI.getProfile(requestTicket);
+
+              if (currentProfile && authStore.setUser(currentProfile, resolvedTicket)) {
+                profileSync = { status: 'synchronized' };
+              } else {
+                const invalidated = authStore.invalidateProfile(
+                  'technical_error',
+                  requestTicket.authUserId,
+                  requestTicket,
+                );
+                const status = invalidated ? 'failed' : 'not_applied';
+                const message = 'The current profile response was not applied.';
+                console.error(message, { status });
+                profileSync = { status, message };
+              }
+            } catch (syncError) {
+              let invalidated = false;
+              let invalidationError;
+              try {
+                invalidated = authStore.invalidateProfile(
+                  syncError?.status,
+                  requestTicket.authUserId,
+                  requestTicket,
+                );
+              } catch (error) {
+                invalidationError = error;
+              }
+
+              const status = invalidated || invalidationError ? 'failed' : 'not_applied';
+              const message = syncError instanceof Error
+                ? syncError.message
+                : 'Profile synchronization failed.';
+              console.error(
+                'The ban succeeded, but current profile synchronization failed:',
+                syncError,
+                invalidationError,
+              );
+              profileSync = { status, message };
+            }
+          }
+        }
+      } catch (syncError) {
+        const message = syncError instanceof Error
+          ? syncError.message
+          : 'Profile synchronization failed.';
+        console.error(
+          'The ban succeeded, but current profile synchronization failed:',
+          syncError,
+        );
+        profileSync = { status: 'failed', message };
+      }
+
+      return { ...banResult, profileSync };
     } catch (error) {
       throw new Error(error.message || 'Failed to ban user');
     }
@@ -882,17 +881,7 @@ export const clipsAPI = {
         }
       }
 
-      const { data: user } = await supabase.auth.getUser();
-      if (!user || !user.user.email) throw new Error('No authenticated user');
-
-      // Get user profile by email to get the INTEGER user_id
-      const { data: userProfile, error: userError } = await supabase
-        .from('users')
-        .select('id')
-        .eq('email', user.user.email)
-        .single();
-
-      if (userError) throw userError;
+      const userProfile = await requireResolvedProfile(supabase);
 
       const { data, error } = await supabase
         .from('clips')
@@ -912,60 +901,19 @@ export const clipsAPI = {
       return { data: data[0] };
     } catch (error) {
       await deleteR2Images(supabase, uploadedR2Images);
+      if (error instanceof ProfileResolutionError) throw error;
       throw new Error(error.message || 'Failed to upload clip');
     }
   },
 };
 
 // Helper to get full file URL
-export const getFileUrl = (filePath) => {
-  if (!filePath) return null;
-  if (filePath.startsWith('http')) return filePath;
+export const getFileUrl = (filePath) => getDesktopStoragePublicUrl(filePath, {
+  baseUrl: import.meta.env.BASE_URL,
+  supabaseUrl: import.meta.env.VITE_SUPABASE_URL,
+});
 
-  const cleanPath = filePath.replace(/^\/+|\/+$/g, '');
-
-  // Serve relative app assets and backend upload files directly
-  if (filePath.startsWith('/') || cleanPath.startsWith('uploads/') || cleanPath.startsWith('images/')) {
-    return `${import.meta.env.BASE_URL}${cleanPath}`;
-  }
-
-  // If the path already includes the bucket name, use it directly
-  if (cleanPath.startsWith('utility-points/') || cleanPath.startsWith('maps/')) {
-    const [bucketName, ...rest] = cleanPath.split('/');
-    const encodedObjectPath = rest.map((segment) => encodeURIComponent(segment)).join('/');
-    return `${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/public/${bucketName}/${encodedObjectPath}`;
-  }
-
-  // Otherwise determine Supabase bucket by known storage path conventions
-  const isUtilityPoint = /^\d+\/\d+-/.test(cleanPath);
-  const bucketName = isUtilityPoint ? 'utility-points' : 'maps';
-  const encodedPath = cleanPath.split('/').map((segment) => encodeURIComponent(segment)).join('/');
-
-  return `${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/public/${bucketName}/${encodedPath}`;
-};
-
-export const getFileUrlFallbacks = (filePath) => {
-  if (!filePath) return [];
-  if (/^https?:\/\//i.test(filePath)) return [getFileUrl(filePath)];
-  const urls = [getFileUrl(filePath)];
-  const cleanPath = filePath.replace(/^\/+|\/+$/g, '');
-
-  const encodeSegments = (path) => path.split('/').map((segment) => encodeURIComponent(segment)).join('/');
-
-  if (cleanPath.startsWith('maps/')) {
-    const objectPath = cleanPath.slice('maps/'.length);
-    urls.push(`${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/public/utility-points/${encodeSegments(objectPath)}`);
-  }
-
-  if (cleanPath.startsWith('utility-points/')) {
-    const objectPath = cleanPath.slice('utility-points/'.length);
-    urls.push(`${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/public/maps/${encodeSegments(objectPath)}`);
-  }
-
-  if (!cleanPath.startsWith('maps/') && !cleanPath.startsWith('utility-points/')) {
-    urls.push(`${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/public/utility-points/${encodeSegments(cleanPath)}`);
-    urls.push(`${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/public/maps/${encodeSegments(cleanPath)}`);
-  }
-
-  return urls.filter(Boolean);
-};
+export const getFileUrlFallbacks = (filePath) => getDesktopStoragePublicUrlFallbacks(filePath, {
+  baseUrl: import.meta.env.BASE_URL,
+  supabaseUrl: import.meta.env.VITE_SUPABASE_URL,
+});

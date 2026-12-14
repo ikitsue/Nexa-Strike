@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getFileUrl, getFileUrlFallbacks, mapsAPI } from '../api/supabaseApi';
 import { useCookieConsent } from '../../../shared/consent/CookieConsent';
+import { readLocalStorage, writeLocalStorage } from '../../../shared/browserStorage.mjs';
 import { useLanguage } from '../i18n';
 import ImageLightbox from '../components/ImageLightbox';
 import './UtilityDetail.css';
@@ -100,7 +101,7 @@ const UtilityDetail = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [bookmarked, setBookmarked] = useState(
-    () => localStorage.getItem(`nexastrike-utility-bookmark-${mapId}-${pointId}`) === 'true',
+    () => readLocalStorage(`nexastrike-utility-bookmark-${mapId}-${pointId}`) === 'true',
   );
   const [actionMessage, setActionMessage] = useState('');
   const [youtubeIntroCompletedKey, setYoutubeIntroCompletedKey] = useState(null);
@@ -137,7 +138,7 @@ const UtilityDetail = () => {
   }, [mapId, pointId]);
 
   useEffect(() => {
-    setBookmarked(localStorage.getItem(`nexastrike-utility-bookmark-${mapId}-${pointId}`) === 'true');
+    setBookmarked(readLocalStorage(`nexastrike-utility-bookmark-${mapId}-${pointId}`) === 'true');
     setActionMessage('');
   }, [mapId, pointId]);
 
@@ -197,12 +198,10 @@ const UtilityDetail = () => {
 
   const toggleBookmark = () => {
     const nextValue = !bookmarked;
-    try {
-      localStorage.setItem(`nexastrike-utility-bookmark-${mapId}-${pointId}`, String(nextValue));
+    if (writeLocalStorage(`nexastrike-utility-bookmark-${mapId}-${pointId}`, String(nextValue))) {
       setBookmarked(nextValue);
       setActionMessage('');
-    } catch (error) {
-      console.error('Failed to save utility bookmark:', error);
+    } else {
       setActionMessage(t('bookmarkSaveError'));
     }
   };

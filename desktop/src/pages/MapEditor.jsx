@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
+import { isActiveAdminProfile } from '../../../shared/adminAccess.mjs';
 import { mapsAPI, usersAPI, getFileUrl, utilityPointsAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
 import { useLanguage } from '../i18n';
@@ -19,6 +20,7 @@ const MapEditor = () => {
   const [selectedPointId, setSelectedPointId] = useState(null);
   const [isPlacingMarker, setIsPlacingMarker] = useState(false);
   const mapImageRef = useRef(null);
+  const fetchGenerationRef = useRef(0);
   
   const [pointForm, setPointForm] = useState({
     name: '',
@@ -39,25 +41,44 @@ const MapEditor = () => {
   };
 
   useEffect(() => {
+    const generation = fetchGenerationRef.current + 1;
+    fetchGenerationRef.current = generation;
+    let cancelled = false;
+    const isCurrentGeneration = () => (
+      !cancelled && fetchGenerationRef.current === generation
+    );
+
     const fetchData = async () => {
+      setIsAdmin(false);
       try {
         // Check if user is admin
         if (user) {
           const profileResponse = await usersAPI.getProfile();
-          setIsAdmin(profileResponse.data.role === 'admin');
+          if (!isCurrentGeneration()) return;
+          setIsAdmin(
+            profileResponse.data.authUserId === user.authUserId
+            && isActiveAdminProfile(profileResponse.data)
+          );
         }
 
         const mapResponse = await mapsAPI.getById(id);
+        if (!isCurrentGeneration()) return;
         setMap(mapResponse.data.map);
         setPoints(mapResponse.data.points);
       } catch (error) {
+        if (!isCurrentGeneration()) return;
+        setIsAdmin(false);
         console.error('Error fetching map:', error);
       } finally {
-        setLoading(false);
+        if (isCurrentGeneration()) setLoading(false);
       }
     };
 
-    fetchData();
+    void fetchData();
+
+    return () => {
+      cancelled = true;
+    };
   }, [id, user]);
 
   const handlePointFormChange = (e) => {

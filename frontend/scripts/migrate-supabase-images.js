@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { createClient } = require('@supabase/supabase-js');
 const {
   GetObjectCommand,
@@ -10,12 +11,19 @@ const {
   createR2Client,
   getImageType,
   getR2Config,
+  IMAGE_SANITIZER_VERSION,
   IMAGE_TYPES,
   MAX_IMAGE_SIZE,
-} = require('../api/lib/r2');
-const { isValidImage } = require('../api/lib/image');
+} = require('../server/media/_r2');
+const {
+  ImageSanitizationError,
+  isValidImage,
+  sanitizeImage,
+} = require('../server/media/_image');
 
 const PAGE_SIZE = 100;
+const EXPECTED_SUPABASE_PROJECT = 'zcgsecvulnijmimjvetk';
+const EXPECTED_SUPABASE_ORIGIN = `https://${EXPECTED_SUPABASE_PROJECT}.supabase.co`;
 const REFERENCE_TABLES = [
   ['maps', ['image_url'], 'maps'],
   ['utility_points', ['image_url', 'zoom_in_image_url', 'zoom_out_image_url'], 'utility-points'],
@@ -36,28 +44,91 @@ const readFlags = (args) => {
 
 const decodePath = (value) => value.split('/').map((segment) => decodeURIComponent(segment)).join('/');
 
-const getStorageReference = (value, defaultBucket, supabaseUrl) => {
+const resolveSupabaseUrl = (value) => {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(
+      `Set SUPABASE_URL or VITE_SUPABASE_URL to the expected project ${EXPECTED_SUPABASE_PROJECT}`,
+    );
+  }
+
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`Supabase URL must identify the expected project ${EXPECTED_SUPABASE_PROJECT}`);
+  }
+  if (
+    url.protocol !== 'https:'
+    || url.hostname !== `${EXPECTED_SUPABASE_PROJECT}.supabase.co`
+    || url.port
+    || url.username
+    || url.password
+    || (url.pathname !== '/' && url.pathname !== '')
+    || url.search
+    || url.hash
+  ) {
+    throw new Error(`Supabase URL must identify the expected project ${EXPECTED_SUPABASE_PROJECT}`);
+  }
+  return EXPECTED_SUPABASE_ORIGIN;
+};
+
+const getStorageReference = (value, defaultBucket, supabaseUrl, onInvalid) => {
   if (typeof value !== 'string' || !value) return null;
+  const reportInvalid = (reason) => {
+    if (typeof onInvalid === 'function') onInvalid(reason);
+    return null;
+  };
 
   if (/^https?:\/\//i.test(value)) {
+    let source;
     try {
-      const source = new URL(value);
-      if (source.origin !== new URL(supabaseUrl).origin) return null;
-      const match = /^\/storage\/v1\/object\/(?:public|sign|authenticated)\/([^/]+)\/(.+)$/
-        .exec(source.pathname);
-      if (!match) return null;
+      source = new URL(value);
+    } catch {
+      return reportInvalid('malformed-absolute-url');
+    }
+
+    let expectedOrigin;
+    try {
+      expectedOrigin = new URL(supabaseUrl).origin;
+    } catch {
+      throw new Error(`Supabase URL must identify the expected project ${EXPECTED_SUPABASE_PROJECT}`);
+    }
+    if (source.origin !== expectedOrigin) {
+      if (source.hostname === new URL(expectedOrigin).hostname) {
+        return reportInvalid('unexpected-supabase-origin');
+      }
+      return null;
+    }
+    if (source.username || source.password) return reportInvalid('absolute-url-credentials');
+
+    const match = /^\/storage\/v1\/object\/(?:public|sign|authenticated)\/([^/]+)\/(.+)$/
+      .exec(source.pathname);
+    if (!match) return null;
+    try {
       return { bucket: decodeURIComponent(match[1]), key: decodePath(match[2]) };
     } catch {
-      return null;
+      return reportInvalid('invalid-percent-encoding');
     }
   }
 
   const cleanPath = value.replace(/^\/+|\/+$/g, '');
-  const bucketPrefix = /^([^/]+)\/(.+)$/.exec(cleanPath);
-  if (bucketPrefix && ['maps', 'utility-points', 'clips', 'users'].includes(bucketPrefix[1])) {
-    return { bucket: bucketPrefix[1], key: decodePath(bucketPrefix[2]) };
+  if (
+    value.startsWith('/')
+    || cleanPath.startsWith('images/')
+    || cleanPath.startsWith('uploads/')
+  ) {
+    return null;
   }
-  return { bucket: defaultBucket, key: decodePath(cleanPath) };
+
+  const bucketPrefix = /^([^/]+)\/(.+)$/.exec(cleanPath);
+  try {
+    if (bucketPrefix && ['maps', 'utility-points', 'clips', 'users'].includes(bucketPrefix[1])) {
+      return { bucket: bucketPrefix[1], key: decodePath(bucketPrefix[2]) };
+    }
+    return { bucket: defaultBucket, key: decodePath(cleanPath) };
+  } catch {
+    return reportInvalid('invalid-percent-encoding');
+  }
 };
 
 const listObjectsRecursively = async (storage, bucket, prefix = '') => {
@@ -89,6 +160,8 @@ const listObjectsRecursively = async (storage, bucket, prefix = '') => {
 
 const getReferences = async (supabase, supabaseUrl) => {
   const references = new Map();
+  const invalidReferences = [];
+  const expectedOrigin = resolveSupabaseUrl(supabaseUrl);
   for (const [table, columns, defaultBucket] of REFERENCE_TABLES) {
     for (let offset = 0; ; offset += PAGE_SIZE) {
       const { data, error } = await supabase
@@ -99,7 +172,9 @@ const getReferences = async (supabase, supabaseUrl) => {
 
       for (const row of data || []) {
         for (const column of columns) {
-          const object = getStorageReference(row[column], defaultBucket, supabaseUrl);
+          const object = getStorageReference(row[column], defaultBucket, expectedOrigin, (reason) => {
+            invalidReferences.push({ table, column, id: row.id, reason });
+          });
           if (!object) continue;
           const objectId = `${object.bucket}/${object.key}`;
           if (!references.has(objectId)) references.set(objectId, []);
@@ -114,7 +189,7 @@ const getReferences = async (supabase, supabaseUrl) => {
       if (!data || data.length < PAGE_SIZE) break;
     }
   }
-  return references;
+  return { references, invalidReferences };
 };
 
 const readBody = async (body) => {
@@ -176,7 +251,7 @@ const migrateObject = async ({
   if (downloadError) throw new Error(`Supabase download failed (${downloadError.statusCode || downloadError.name || 'unknown'})`);
   const bytes = Buffer.from(await source.arrayBuffer());
   if (
-    bytes.length > 50 * 1024 * 1024
+    bytes.length > MAX_IMAGE_SIZE
     || (object.size > 0 && object.size !== bytes.length)
     || getStoredImageType(bytes, sourceContentType) !== sourceContentType
     || !await isValidImage(bytes, sourceContentType)
@@ -184,10 +259,52 @@ const migrateObject = async ({
     return { status: 'unsupported', reason: 'Image content or size did not pass verification' };
   }
 
-  const sha256 = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
-  if (!apply) return { status: 'planned', sha256, referenceCount: references.length };
+  const sourceSha256 = createHash('sha256').update(bytes).digest('hex');
+  if (!apply) return { status: 'planned', sha256: sourceSha256, referenceCount: references.length };
 
-  const destinationKey = `legacy/${bucket}/${object.key}`;
+  let sanitized;
+  try {
+    sanitized = await sanitizeImage(bytes, sourceContentType);
+  } catch (error) {
+    if (!(error instanceof ImageSanitizationError)) throw error;
+    return {
+      status: 'unsupported',
+      reason: error.message,
+      code: error.code,
+    };
+  }
+
+  if (
+    !Buffer.isBuffer(sanitized.bytes)
+    || !Number.isSafeInteger(sanitized.size)
+    || sanitized.size !== sanitized.bytes.length
+    || sanitized.size < 1
+    || sanitized.size > MAX_IMAGE_SIZE
+  ) {
+    return { status: 'unsupported', reason: 'Sanitized image size did not pass verification' };
+  }
+
+  const contentType = getStoredImageType(sanitized.bytes);
+  const outputExtension = Object.keys(IMAGE_TYPES)
+    .find((candidate) => candidate === extension && IMAGE_TYPES[candidate] === contentType);
+  if (
+    !contentType
+    || contentType !== sourceContentType
+    || sanitized.contentType !== contentType
+    || !outputExtension
+    || !await isValidImage(sanitized.bytes, contentType)
+  ) {
+    return { status: 'unsupported', reason: 'Sanitized image content did not pass verification' };
+  }
+
+  const sanitizedBytes = sanitized.bytes;
+  const sha256 = createHash('sha256').update(sanitizedBytes).digest('hex');
+  const metadata = {
+    sha256,
+    sanitizerversion: IMAGE_SANITIZER_VERSION,
+  };
+  const sourcePath = object.key.slice(0, -extension.length);
+  const destinationKey = `legacy/${bucket}/${sourcePath}${outputExtension}`;
   let destinationExists = false;
   try {
     const existing = await s3.send(new HeadObjectCommand({
@@ -195,8 +312,13 @@ const migrateObject = async ({
       Key: destinationKey,
     }));
     destinationExists = true;
-    if (existing.Metadata?.sha256 !== sha256 || existing.ContentLength !== bytes.length) {
-      throw new Error('Existing R2 object differs from the Supabase source');
+    if (
+      existing.Metadata?.sha256 !== sha256
+      || existing.Metadata?.sanitizerversion !== IMAGE_SANITIZER_VERSION
+      || existing.ContentLength !== sanitizedBytes.length
+      || existing.ContentType !== contentType
+    ) {
+      throw new Error('Existing R2 object differs from the expected sanitized image');
     }
   } catch (error) {
     if (error.message === 'Existing R2 object differs from the Supabase source') throw error;
@@ -208,11 +330,11 @@ const migrateObject = async ({
       await s3.send(new PutObjectCommand({
         Bucket: config.bucket,
         Key: destinationKey,
-        Body: bytes,
-        ContentLength: bytes.length,
-        ContentType: sourceContentType,
+        Body: sanitizedBytes,
+        ContentLength: sanitizedBytes.length,
+        ContentType: contentType,
         CacheControl: 'public, max-age=31536000, immutable',
-        Metadata: { sha256 },
+        Metadata: metadata,
         IfNoneMatch: '*',
       }));
     } catch (error) {
@@ -229,8 +351,13 @@ const migrateObject = async ({
       Bucket: config.bucket,
       Key: destinationKey,
     }));
-    if (existing.Metadata?.sha256 !== sha256 || existing.ContentLength !== bytes.length) {
-      throw new Error('Existing R2 object differs from the Supabase source');
+    if (
+      existing.Metadata?.sha256 !== sha256
+      || existing.Metadata?.sanitizerversion !== IMAGE_SANITIZER_VERSION
+      || existing.ContentLength !== sanitizedBytes.length
+      || existing.ContentType !== contentType
+    ) {
+      throw new Error('Existing R2 object differs from the expected sanitized image');
     }
   }
 
@@ -240,10 +367,13 @@ const migrateObject = async ({
   }));
   const verifiedBytes = await readBody(verified.Body);
   if (
-    verifiedBytes.length !== bytes.length
-    || require('node:crypto').createHash('sha256').update(verifiedBytes).digest('hex') !== sha256
-    || getStoredImageType(verifiedBytes, sourceContentType) !== sourceContentType
-    || !await isValidImage(verifiedBytes, sourceContentType)
+    verifiedBytes.length !== sanitizedBytes.length
+    || createHash('sha256').update(verifiedBytes).digest('hex') !== sha256
+    || getStoredImageType(verifiedBytes, contentType) !== contentType
+    || verified.ContentType !== contentType
+    || verified.Metadata?.sha256 !== sha256
+    || verified.Metadata?.sanitizerversion !== IMAGE_SANITIZER_VERSION
+    || !await isValidImage(verifiedBytes, contentType)
   ) {
     throw new Error('R2 object verification failed');
   }
@@ -261,26 +391,31 @@ const migrateObject = async ({
   };
 };
 
-const run = async () => {
-  const options = readFlags(process.argv.slice(2));
+const run = async ({
+  args = process.argv.slice(2),
+  env = process.env,
+  createSupabase = createClient,
+} = {}) => {
+  const options = readFlags(args);
   if (options.help) {
     console.log('Usage: node scripts/migrate-supabase-images.js [--apply] [--report=PATH]');
     console.log('Without --apply, this command inventories files and reports planned work only.');
     return;
   }
 
-  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !serviceKey) {
-    throw new Error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY for the migration command');
+  const configuredSupabaseUrl = env.SUPABASE_URL || env.VITE_SUPABASE_URL;
+  const supabaseUrl = resolveSupabaseUrl(configuredSupabaseUrl);
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceKey) {
+    throw new Error('Set SUPABASE_SERVICE_ROLE_KEY for the migration command');
   }
 
-  const supabase = createClient(supabaseUrl, serviceKey, {
+  const supabase = createSupabase(supabaseUrl, serviceKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
   const { data: buckets, error: bucketsError } = await supabase.storage.listBuckets();
   if (bucketsError) throw new Error(`Could not inventory Supabase buckets (${bucketsError.statusCode || 'unknown'})`);
-  const references = await getReferences(supabase, supabaseUrl);
+  const { references, invalidReferences } = await getReferences(supabase, supabaseUrl);
 
   let config = null;
   let s3 = null;
@@ -296,6 +431,7 @@ const run = async () => {
     buckets: [],
     objects: [],
     contentDuplicates: [],
+    invalidReferences,
     summary: {
       objects: 0,
       bytes: 0,
@@ -304,6 +440,7 @@ const run = async () => {
       skippedPrivate: 0,
       unsupported: 0,
       failures: 0,
+      invalidReferences: invalidReferences.length,
     },
   };
   const hashes = new Map();
@@ -381,6 +518,7 @@ const run = async () => {
     report: options.report,
     summary: report.summary,
     buckets: report.buckets,
+    invalidReferences: report.invalidReferences,
   }, null, 2));
   if (report.summary.failures) process.exitCode = 1;
 };
@@ -397,10 +535,13 @@ if (require.main === module) {
 }
 
 module.exports = {
+  getReferences,
   getStorageReference,
   getStoredImageType,
   isSafeStorageKey,
   listObjectsRecursively,
   makePublicUrl,
   migrateObject,
+  resolveSupabaseUrl,
+  run,
 };

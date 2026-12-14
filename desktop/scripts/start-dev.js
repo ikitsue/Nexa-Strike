@@ -82,7 +82,30 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, () => {
-  console.log(`Development server running at http://localhost:${PORT}`);
-  console.log(`Serving files from ${publicDir}`);
+const listenOnLoopback = (targetServer, port, onListening = () => {}) => new Promise((resolve, reject) => {
+  const onError = (error) => {
+    targetServer.removeListener('listening', handleListening);
+    reject(error);
+  };
+  const handleListening = () => {
+    targetServer.removeListener('error', onError);
+    onListening(targetServer.address());
+    resolve(targetServer);
+  };
+
+  targetServer.once('error', onError);
+  targetServer.once('listening', handleListening);
+  targetServer.listen(port, '127.0.0.1');
 });
+
+if (require.main === module) {
+  listenOnLoopback(server, PORT, (address) => {
+    console.log(`Development server running at http://${address.address}:${address.port}`);
+    console.log(`Serving files from ${publicDir}`);
+  }).catch((error) => {
+    console.error('Failed to start the development server:', error);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { listenOnLoopback };

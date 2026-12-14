@@ -1,3 +1,5 @@
+if (!process.isMainFrame) return;
+
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electron', {
