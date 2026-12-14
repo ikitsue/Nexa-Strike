@@ -2,6 +2,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const path = require('node:path');
 const {
   MAX_IMAGE_SIZE,
+  PUBLIC_IMAGE_URL,
   STAGING_CACHE_CONTROL,
   UPLOAD_URL_TTL_SECONDS,
   IMAGE_SANITIZER_VERSION,
@@ -229,13 +230,81 @@ const createMediaHandler = ({
     return res.status(400).json({ error: 'Invalid request body' });
   }
 
-  if (body.action === 'delete' || body.action === 'discard') {
-    return res.status(503).json({
-      error: 'R2 image deletion is temporarily disabled; no R2 object was deleted',
-      code: 'R2_DELETION_DISABLED',
-      deleted: false,
-      r2Cleanup: { status: 'not_performed' },
-    });
+  if (body.action === 'discard') {
+    const keyInfo = typeof body.key === 'string' ? getKeyInfo(body.key) : null;
+    if (!keyInfo || keyInfo.ownerId !== user.id) {
+      return res.status(400).json({ error: 'Invalid staged image upload' });
+    }
+
+    try {
+      await createStorage(env).deleteStaging(body.key);
+      return res.status(200).json({
+        deleted: true,
+        r2Cleanup: { status: 'completed' },
+      });
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        return res.status(200).json({
+          deleted: true,
+          r2Cleanup: { status: 'completed' },
+        });
+      }
+      console.error('R2 staged image cleanup failed', { name: error?.name, code: error?.code });
+      return res.status(503).json({
+        error: 'Could not clean up staged image',
+        deleted: false,
+        r2Cleanup: { status: 'not_performed' },
+      });
+    }
+  }
+
+  if (body.action === 'delete') {
+    const publicKey = extractPublicKey(body.url, PUBLIC_IMAGE_URL);
+    const canonicalUrl = publicKey
+      ? `${PUBLIC_IMAGE_URL}/${publicKey.split('/').map(encodeURIComponent).join('/')}`
+      : null;
+    if (
+      !publicKey
+      || body.url !== canonicalUrl
+      || (!getKeyInfo(publicKey) && !isLegacyImageKey(publicKey))
+    ) {
+      return res.status(400).json({ error: 'Invalid public image URL' });
+    }
+
+    try {
+      const { data, error } = await supabase.rpc('request_r2_image_deletion', {
+        p_url: body.url,
+      });
+      if (error) {
+        console.error('R2 image deletion request failed', { code: error.code });
+        if (error.code === '42501') {
+          return res.status(403).json({ error: 'Not authorized to delete this image' });
+        }
+        if (error.code === '22023') {
+          return res.status(400).json({ error: 'Invalid public image URL' });
+        }
+        return res.status(503).json({ error: 'Could not request image deletion' });
+      }
+
+      if (
+        !data
+        || !['pending', 'processing', 'completed', 'referenced'].includes(data.status)
+        || (data.request_id != null && typeof data.request_id !== 'string')
+      ) {
+        console.error('R2 image deletion request returned an invalid result');
+        return res.status(503).json({ error: 'Could not confirm image deletion status' });
+      }
+
+      return res.status(200).json({
+        status: data.status,
+        requestId: data.request_id || undefined,
+        deleted: data.status === 'completed',
+        r2Cleanup: { status: data.status },
+      });
+    } catch (error) {
+      console.error('R2 image deletion request failed', { name: error?.name, code: error?.code });
+      return res.status(503).json({ error: 'Could not request image deletion' });
+    }
   }
 
   if (

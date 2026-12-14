@@ -1391,39 +1391,64 @@ test('rejects uploads whose key belongs to another authenticated user', async ()
   assert.equal(res.statusCode, 403);
 });
 
-test('refuses delete without creating R2 storage or requesting deletion', async () => {
+test('queues canonical public-image deletion without deleting the object inline', async () => {
+  const url = `https://images.nexa-strike.com/maps/${USER_ID}/123e4567-e89b-42d3-a456-426614174001.png`;
+  const rpcCalls = [];
   let storageCreations = 0;
-  let deletionRpcCalls = 0;
   let deletes = 0;
   const storage = makeStorage({
     deleteStaging: async () => { deletes += 1; },
     deletePublic: async () => { deletes += 1; },
   });
   const { res } = await runHandler({
-    body: {
-      action: 'delete',
-      url: `https://images.nexa-strike.com/maps/${USER_ID}/123e4567-e89b-42d3-a456-426614174001.png`,
-    },
+    body: { action: 'delete', url },
     rpc: async (name, args) => {
-      if (name === 'request_r2_image_deletion') deletionRpcCalls += 1;
-      return defaultRpc(name, args);
+      rpcCalls.push({ name, args });
+      return {
+        data: { status: 'pending', request_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
+        error: null,
+      };
     },
-    storage,
     storageFactory: () => {
       storageCreations += 1;
       return storage;
     },
   });
-  assert.equal(res.statusCode, 503);
+  assert.equal(res.statusCode, 200);
   assert.deepEqual(res.body, {
-    error: 'R2 image deletion is temporarily disabled; no R2 object was deleted',
-    code: 'R2_DELETION_DISABLED',
+    status: 'pending',
+    requestId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     deleted: false,
-    r2Cleanup: { status: 'not_performed' },
+    r2Cleanup: { status: 'pending' },
   });
+  assert.deepEqual(rpcCalls, [{
+    name: 'request_r2_image_deletion',
+    args: { p_url: url },
+  }]);
   assert.equal(storageCreations, 0);
-  assert.equal(deletionRpcCalls, 0);
   assert.equal(deletes, 0);
+});
+
+test('enforces image ownership through the authenticated deletion RPC', async () => {
+  let storageCreations = 0;
+  const { res } = await runHandler({
+    role: 'user',
+    body: {
+      action: 'delete',
+      url: 'https://images.nexa-strike.com/clips/images/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/123e4567-e89b-42d3-a456-426614174001.png',
+    },
+    rpc: async (name, args) => {
+      assert.equal(name, 'request_r2_image_deletion');
+      assert.equal(args.p_url.includes('/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/'), true);
+      return { data: null, error: { code: '42501' } };
+    },
+    storageFactory: () => {
+      storageCreations += 1;
+      return makeStorage();
+    },
+  });
+  assert.equal(res.statusCode, 403);
+  assert.equal(storageCreations, 0);
 });
 
 test('Preview deployments refuse to publish images without creating R2 storage', async () => {
@@ -1452,112 +1477,120 @@ test('Preview deployments refuse to publish images without creating R2 storage',
     assert.equal(res.body.code, 'R2_PREVIEW_PUBLICATION_DISABLED');
   }
 
-  const discard = await runHandler({
-    body: {
-      action: 'discard',
-      key: `clips/images/${USER_ID}/123e4567-e89b-42d3-a456-426614174001.png`,
-    },
-    env,
-    role: 'user',
-    storageFactory,
-  });
-  assert.equal(discard.res.statusCode, 503);
-  assert.equal(discard.res.body.code, 'R2_DELETION_DISABLED');
   assert.equal(storageCreations, 0);
 });
 
-test('refuses delete for non-canonical URLs without contacting the deletion RPC', async () => {
+test('rejects non-canonical or foreign public URLs without contacting the deletion RPC', async () => {
   let rpcCalls = 0;
-  const { res } = await runHandler({
-    body: {
-      action: 'delete',
-      url: `https://images.nexa-strike.com/maps/${USER_ID}/123e4567-e89b-42d3-a456-42661417400%31.png`,
-    },
-    rpc: async (name) => {
-      rpcCalls += 1;
-      return defaultRpc(name);
-    },
-  });
-  assert.equal(res.statusCode, 503);
-  assert.equal(res.body.code, 'R2_DELETION_DISABLED');
+  for (const url of [
+    `https://images.nexa-strike.com/maps/${USER_ID}/123e4567-e89b-42d3-a456-42661417400%31.png`,
+    `https://foreign.example.test/maps/${USER_ID}/123e4567-e89b-42d3-a456-426614174001.png`,
+    'https://images.nexa-strike.com/unrecognized/image.png',
+  ]) {
+    const { res } = await runHandler({
+      body: { action: 'delete', url },
+      rpc: async () => {
+        rpcCalls += 1;
+        return { data: { status: 'pending' }, error: null };
+      },
+    });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.error, 'Invalid public image URL');
+  }
   assert.equal(rpcCalls, 0);
 });
 
-test('refuses delete for foreign URLs without contacting the deletion RPC', async () => {
-  let rpcCalls = 0;
-  const { res } = await runHandler({
-    body: {
-      action: 'delete',
-      url: `https://foreign.example.test/maps/${USER_ID}/123e4567-e89b-42d3-a456-426614174001.png`,
-    },
-    rpc: async () => {
-      rpcCalls += 1;
-      return defaultRpc('request_r2_image_deletion');
-    },
-  });
-  assert.equal(res.statusCode, 503);
-  assert.equal(res.body.code, 'R2_DELETION_DISABLED');
-  assert.equal(rpcCalls, 0);
-});
-
-test('refuses discard without creating R2 storage or requesting deletion', async () => {
+test("discards only the authenticated user's staged upload", async () => {
+  const key = `clips/images/${USER_ID}/123e4567-e89b-42d3-a456-426614174001.png`;
+  let stagingDeletes = 0;
+  let publicDeletes = 0;
   let storageCreations = 0;
-  let deletionRpcCalls = 0;
-  let deletes = 0;
   const storage = makeStorage({
-    deleteStaging: async () => { deletes += 1; },
-    deletePublic: async () => { deletes += 1; },
+    deleteStaging: async (deletedKey) => {
+      assert.equal(deletedKey, key);
+      stagingDeletes += 1;
+    },
+    deletePublic: async () => { publicDeletes += 1; },
   });
   const { res } = await runHandler({
     role: 'user',
-    body: {
-      action: 'discard',
-      key: `clips/images/${USER_ID}/123e4567-e89b-42d3-a456-426614174001.png`,
-    },
-    rpc: async (name, args) => {
-      if (name === 'request_r2_image_deletion') deletionRpcCalls += 1;
-      return defaultRpc(name, args);
-    },
-    storage,
+    body: { action: 'discard', key },
     storageFactory: () => {
       storageCreations += 1;
       return storage;
     },
   });
-  assert.equal(res.statusCode, 503);
+  assert.equal(res.statusCode, 200);
   assert.deepEqual(res.body, {
-    error: 'R2 image deletion is temporarily disabled; no R2 object was deleted',
-    code: 'R2_DELETION_DISABLED',
-    deleted: false,
-    r2Cleanup: { status: 'not_performed' },
+    deleted: true,
+    r2Cleanup: { status: 'completed' },
   });
-  assert.equal(storageCreations, 0);
-  assert.equal(deletionRpcCalls, 0);
-  assert.equal(deletes, 0);
+  assert.equal(storageCreations, 1);
+  assert.equal(stagingDeletes, 1);
+  assert.equal(publicDeletes, 0);
 });
 
-test('refuses clip deletion independently of ownership without creating R2 storage', async () => {
+test('does not initialize R2 for a staged upload owned by another user', async () => {
   let storageCreations = 0;
-  const url = `https://images.nexa-strike.com/clips/images/${USER_ID}/123e4567-e89b-42d3-a456-426614174001.png`;
-  const ownerCleanup = await runHandler({
-    role: 'user',
-    body: { action: 'delete', url },
-    storageFactory: () => {
-      storageCreations += 1;
-      return makeExistingPublicStorage();
-    },
-  });
-  assert.equal(ownerCleanup.res.statusCode, 503);
-
-  const otherOwner = await runHandler({
+  const { res } = await runHandler({
     role: 'user',
     body: {
-      action: 'delete',
-      url: 'https://images.nexa-strike.com/clips/images/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/123e4567-e89b-42d3-a456-426614174001.png',
+      action: 'discard',
+      key: 'clips/images/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/123e4567-e89b-42d3-a456-426614174001.png',
+    },
+    storageFactory: () => {
+      storageCreations += 1;
+      return makeStorage();
     },
   });
-  assert.equal(otherOwner.res.statusCode, 503);
-  assert.equal(otherOwner.res.body.code, 'R2_DELETION_DISABLED');
+  assert.equal(res.statusCode, 400);
+  assert.equal(storageCreations, 0);
+});
+
+test('treats a missing staged upload as an idempotent discard', async () => {
+  const missing = new Error('Object not found');
+  missing.name = 'NoSuchKey';
+  missing.$metadata = { httpStatusCode: 404 };
+  const { res } = await runHandler({
+    role: 'user',
+    body: {
+      action: 'discard',
+      key: `clips/images/${USER_ID}/123e4567-e89b-42d3-a456-426614174001.png`,
+    },
+    storage: makeStorage({ deleteStaging: async () => { throw missing; } }),
+  });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.r2Cleanup.status, 'completed');
+});
+
+test('does not report a deletion request as successful when the RPC fails', async () => {
+  const { res } = await runHandler({
+    body: {
+      action: 'delete',
+      url: `https://images.nexa-strike.com/maps/${USER_ID}/123e4567-e89b-42d3-a456-426614174001.png`,
+    },
+    rpc: async () => ({ data: null, error: { code: '08006' } }),
+  });
+  assert.equal(res.statusCode, 503);
+  assert.equal(res.body.error, 'Could not request image deletion');
+});
+
+test('rejects discard keys that are not valid staged uploads', async () => {
+  let rpcCalls = 0;
+  let storageCreations = 0;
+  const { res } = await runHandler({
+    body: { action: 'discard', key: '../public/image.png' },
+    rpc: async () => {
+      rpcCalls += 1;
+      return { data: null, error: null };
+    },
+    storageFactory: () => {
+      storageCreations += 1;
+      return makeStorage();
+    },
+  });
+  assert.equal(res.statusCode, 400);
+  assert.equal(rpcCalls, 0);
   assert.equal(storageCreations, 0);
 });
 

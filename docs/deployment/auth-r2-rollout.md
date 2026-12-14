@@ -118,41 +118,54 @@ Before applying that migration in any environment:
    legacy `begin_r2_image_deletion` and `complete_r2_image_deletion` overloads
    for `PUBLIC`, `anon`, `authenticated`, `service_role`, and every custom
    login/worker role or membership path present on the target. The repository
-   migrations do not establish the legacy table's effective ACLs. An earlier
-   migration revokes the legacy RPCs from `PUBLIC`, `anon`, `authenticated`,
-   and `service_role`, but that does not prove the current effective grants or
-   exclude additional custom functions/roles. Do not assume any table, schema,
-   or function privilege is absent. Any unexpected direct or inherited ability
-   to access the legacy queue or execute a legacy RPC is a stop condition. Do
-   not repair ACLs by blanket revocation; obtain an owner-approved disposition
-   first.
+   migrations do not establish the legacy table's effective ACLs. The reviewed
+   four-argument `begin_r2_image_deletion(text, uuid, text, boolean)` overload is
+   explicitly granted to `service_role` by
+   `20261114103506_secure_r2_image_deletion_rpc.sql`; production currently has
+   that grant. The durable-queue migration revokes it and replaces the legacy
+   RPCs with fail-closed stubs, but cannot stop a worker that already fetched a
+   request. Check the effective grants for every role and membership path before
+   transfer. Any additional or unexplained direct or inherited ability to access
+   the legacy queue or execute a legacy RPC is a stop condition. Do not repair
+   ACLs by blanket revocation; obtain an owner-approved disposition first.
 
 The corrections are new forward-only migrations; do not edit an earlier
-migration that may already be recorded as applied. Each correction migration
-performs its changes in a single PostgreSQL `DO` statement, so the changes
-within that statement commit or roll back together even if the runner does not
-wrap the entire file in a transaction. The migration files are separate
-transactions; if an earlier migration commits and a later one fails, inspect the
-isolated target state and retry only the failed migration after confirming its
-preconditions. The repository does not establish the remote migration ledger or
-the CLI/runner version. Confirm whether either
-version is already applied and validate runner behavior in an authorized
-isolated environment before deployment. No legacy queue state or R2 object was
-inspected, and the PostgreSQL concurrency and pgTAP tests have not been run.
+migration that may already be recorded as applied. Some correction migrations
+use a single PostgreSQL `DO` statement, but do not assume that a whole file is
+atomic when it contains statements outside that block. Confirm the selected
+runner's transaction behavior. If an earlier migration commits and a later one
+fails, inspect the target state and retry only the failed migration after
+confirming its preconditions. The repository does not establish the remote
+migration ledger or the runner version. Reconcile both before deployment.
+Production's legacy queue was inspected and contains no rows. No R2 objects were
+deleted or used as test objects, and the PostgreSQL concurrency and pgTAP tests
+have not been run.
+
+Production readiness remains blocked. The remote migration ledger records
+`secure_r2_image_deletion_rpc` as `20261214103629`, while its local migration
+file is named `20261114103506_secure_r2_image_deletion_rpc.sql`; other local
+migrations also have remote version/name drift. The durable queue and required
+RPCs are not installed. Do not push or replay the local migration directory
+until each remote ledger row has been reconciled with its local SQL. The
+Supabase CLI v3 is local-first, and the available CLI credential is not
+authorized for `whoami`; the project's current plan does not support isolated
+database branches. No migration, database repair, deployment, or R2 object
+deletion was performed.
 
 ## Vercel project alignment
 
 The repository layout supports the frontend Vercel application with project root
 `frontend/`: that directory contains `vercel.json`, the `build` output, and the
-`api/media.js` handler. The only unprefixed API file is this intended media
-endpoint; the R2 worker and its Cron are disabled. The repository-root
-`vercel.json` is not equivalent, and the worker is not located at root `api/`.
+API handlers. The R2 worker has a deployable entry point at
+`frontend/api/r2-deletion.js`; `frontend/vercel.json` now schedules it daily at
+03:00 UTC. The media API now queues public-image deletion requests through the
+authenticated Supabase RPC and limits `discard` to the authenticated owner's
+staging object. These changes are local and have not been deployed. The
+repository-root `vercel.json` is not equivalent.
 
-The actual Vercel Root Directory is external project configuration and must be
-confirmed in the Vercel project settings and active deployment metadata. Do not
-infer it from either config file. Any future worker activation requires separate
-authorization and confirmation that the selected project root can serve the
-authorized worker route.
+The production Vercel project Root Directory was confirmed as `frontend/`.
+The active deployment predates the local worker route, Cron schedule, and
+production environment-variable updates; it does not contain these changes.
 
 The frontend imports runtime modules from the repository-level `shared/`
 directory. A Vercel project rooted at `frontend/` must include source files
@@ -167,12 +180,11 @@ The configured build command runs Vite directly rather than invoking npm's
 `frontend/package.json`; update that version intentionally rather than relying
 on a deployment-time version bump.
 
-Server-side environment variable names used by the current media handler and
-the disabled worker:
+Server-side environment variable names used by the media handler and worker:
 
 - Media API: `SUPABASE_URL`, `SUPABASE_ANON_KEY`.
-- Disabled worker invocation: `CRON_SECRET`.
-- Disabled worker Supabase client: `SUPABASE_URL`,
+- Worker invocation: `CRON_SECRET`.
+- Worker Supabase client: `SUPABASE_URL`,
   `SUPABASE_SERVICE_ROLE_KEY`.
 - R2 public bucket: `CLOUDFLARE_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_ENDPOINT`, `R2_PUBLIC_URL`.
@@ -200,16 +212,24 @@ architecture.
 These are server-side variables; never expose their values in logs, browser
 bundles, command output, or deployment documentation. Confirm presence and scope
 through the authorized Vercel settings UI without displaying or copying values.
-The worker and its Cron are currently disabled. Any future activation requires
-separate authorization; only then should the route, schedule, authorization
-behavior, and runtime logs be verified in an authorized non-production deployment.
+The required production environment-variable names, including `CRON_SECRET` and
+`SUPABASE_SERVICE_ROLE_KEY`, are present in Vercel Production; their values were
+not accessed. Those updates postdate the active deployment. The active
+production deployment has no worker route or Cron, and the Cloudflare account
+has no deployed Worker scripts. The durable queue is absent, so the local API
+and worker must not be deployed or invoked yet. Before rollout, reconcile and
+apply the database migrations, verify their resulting schema, RPCs, and ACLs,
+then deploy the frontend and confirm the worker schedule and authorization
+behavior. Do not delete a real user image as a smoke test.
 
 ## Migration history and policy review
 
 The local application baseline in `backend/database.sql` is outside the
-Supabase migration registry. Confirm the target schema, migration ledger,
-PostgreSQL major version, required roles/functions, and existing policies in an
-authorized isolated environment before applying migrations.
+Supabase migration registry. Production is PostgreSQL 17.6 and healthy. The
+required base tables/functions and unique indexes for the durable migration's
+initial checks exist, but the durable queue does not. Confirm each migration's
+remote ledger status, effective schema, required roles/functions, and policies
+before applying it; do not replay SQL based only on local filenames.
 
 The historical `20261012075726_secure_admin_authorization.sql` migration drops
 all policies on six public tables before recreating its own policy set. Its effect
