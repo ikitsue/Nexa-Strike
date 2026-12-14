@@ -229,6 +229,9 @@ BEGIN
     WHERE rolname = 'nexa_strike_profile_provisioner';
   END IF;
 
+  GRANT nexa_strike_profile_provisioner TO postgres
+    WITH INHERIT FALSE, SET TRUE;
+
   IF EXISTS (
     SELECT 1
     FROM pg_catalog.pg_roles
@@ -244,9 +247,26 @@ BEGIN
       )
   ) OR EXISTS (
     SELECT 1
-    FROM pg_catalog.pg_auth_members
-    WHERE roleid = provisioner_role
-       OR member = provisioner_role
+    FROM pg_catalog.pg_auth_members AS membership
+    WHERE (membership.roleid = provisioner_role OR membership.member = provisioner_role)
+      AND NOT (
+        membership.roleid = provisioner_role
+        AND membership.member = 'postgres'::regrole
+        AND (
+          (
+            membership.grantor = 'supabase_admin'::regrole
+            AND membership.admin_option
+            AND NOT membership.inherit_option
+            AND NOT membership.set_option
+          )
+          OR (
+            membership.grantor = 'postgres'::regrole
+            AND NOT membership.admin_option
+            AND NOT membership.inherit_option
+            AND membership.set_option
+          )
+        )
+      )
   ) THEN
     RAISE EXCEPTION 'The dedicated Auth profile provisioner role is not isolated';
   END IF;
@@ -1264,10 +1284,10 @@ BEGIN
       EXECUTE FUNCTION private.set_auth_profile_provisioning_context();
   END IF;
 
-  ALTER FUNCTION private.handle_new_user() OWNER TO nexa_strike_profile_provisioner;
-  REVOKE CREATE ON SCHEMA private FROM nexa_strike_profile_provisioner;
   REVOKE ALL ON FUNCTION private.handle_new_user()
     FROM PUBLIC, anon, authenticated, service_role;
+  ALTER FUNCTION private.handle_new_user() OWNER TO nexa_strike_profile_provisioner;
+  REVOKE CREATE ON SCHEMA private FROM nexa_strike_profile_provisioner;
 
   PERFORM private.assert_nexa_profile_policy_contract();
 END;

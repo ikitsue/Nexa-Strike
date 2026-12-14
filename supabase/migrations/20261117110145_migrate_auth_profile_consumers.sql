@@ -85,6 +85,17 @@ BEGIN
     WHERE actual.schemaname = 'public'
       AND actual.tablename::text = expected.table_name
       AND actual.policyname::text = expected.policy_name
+  )
+    AND NOT (
+      expected.table_name = 'users'
+      AND expected.policy_name = 'insert own user'
+      AND EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_policies AS actual
+        WHERE actual.schemaname = 'public'
+          AND actual.tablename::text = 'users'
+          AND actual.policyname::text = 'insert linked own user'
+      )
   );
 
   IF missing_policies IS NOT NULL THEN
@@ -97,6 +108,8 @@ BEGIN
       ('users', 'users can select own row'),
       ('users', 'insert own user'),
       ('users', 'insert linked own user'),
+      ('users', 'auth profile provisioner insert'),
+      ('users', 'auth profile provisioner select'),
       ('users', 'users can update own row or admin'),
       ('users', 'users can delete own row or admin'),
       ('suggestions', 'public select suggestions'),

@@ -319,8 +319,26 @@ $expected_resolver$;
           )
       ) OR EXISTS (
         SELECT 1
-        FROM pg_catalog.pg_auth_members
-        WHERE roleid = provisioner_role OR member = provisioner_role
+        FROM pg_catalog.pg_auth_members AS membership
+        WHERE (membership.roleid = provisioner_role OR membership.member = provisioner_role)
+          AND NOT (
+            membership.roleid = provisioner_role
+            AND membership.member = 'postgres'::regrole
+            AND (
+              (
+                membership.grantor = 'supabase_admin'::regrole
+                AND membership.admin_option
+                AND NOT membership.inherit_option
+                AND NOT membership.set_option
+              )
+              OR (
+                membership.grantor = 'postgres'::regrole
+                AND NOT membership.admin_option
+                AND NOT membership.inherit_option
+                AND membership.set_option
+              )
+            )
+          )
       ) THEN
         RAISE EXCEPTION 'The Auth provisioner must remain isolated from every role'
           USING ERRCODE = '55000';
@@ -344,7 +362,23 @@ $expected_resolver$;
       IF NOT FOUND
         OR pg_catalog.pg_get_userbyid(auth_handler.proowner)
           NOT IN ('postgres', 'nexa_strike_profile_provisioner')
-        OR auth_handler.prosrc IS DISTINCT FROM expected_handle_body
+        OR pg_catalog.regexp_replace(
+          pg_catalog.regexp_replace(
+            pg_catalog.btrim(pg_catalog.regexp_replace(
+              auth_handler.prosrc, '[[:space:]]+', ' ', 'g'
+            )),
+            '[(][[:space:]]+', '(', 'g'
+          ),
+          '[[:space:]]+[)]', ')', 'g'
+        ) IS DISTINCT FROM pg_catalog.regexp_replace(
+          pg_catalog.regexp_replace(
+            pg_catalog.btrim(pg_catalog.regexp_replace(
+              expected_handle_body, '[[:space:]]+', ' ', 'g'
+            )),
+            '[(][[:space:]]+', '(', 'g'
+          ),
+          '[[:space:]]+[)]', ')', 'g'
+        )
         OR NOT auth_handler.prosecdef
         OR auth_handler.proconfig IS DISTINCT FROM ARRAY['search_path=""']::text[]
         OR auth_handler.provolatile <> 'v'
@@ -373,7 +407,11 @@ $expected_resolver$;
 
       IF NOT FOUND
         OR pg_catalog.pg_get_userbyid(auth_guard.proowner) <> 'postgres'
-        OR auth_guard.prosrc IS DISTINCT FROM expected_guard_body
+        OR pg_catalog.btrim(pg_catalog.regexp_replace(
+          auth_guard.prosrc, '[[:space:]]+', ' ', 'g'
+        )) IS DISTINCT FROM pg_catalog.btrim(pg_catalog.regexp_replace(
+          expected_guard_body, '[[:space:]]+', ' ', 'g'
+        ))
         OR auth_guard.prosecdef
         OR auth_guard.proconfig IS DISTINCT FROM ARRAY['search_path=""']::text[]
         OR auth_guard.provolatile <> 'v'
@@ -403,7 +441,11 @@ $expected_resolver$;
 
       IF NOT FOUND
         OR pg_catalog.pg_get_userbyid(auth_context.proowner) <> 'postgres'
-        OR auth_context.prosrc IS DISTINCT FROM expected_context_body
+        OR pg_catalog.btrim(pg_catalog.regexp_replace(
+          auth_context.prosrc, '[[:space:]]+', ' ', 'g'
+        )) IS DISTINCT FROM pg_catalog.btrim(pg_catalog.regexp_replace(
+          expected_context_body, '[[:space:]]+', ' ', 'g'
+        ))
         OR auth_context.prosecdef
         OR auth_context.proconfig IS DISTINCT FROM ARRAY['search_path=""']::text[]
         OR auth_context.provolatile <> 'v'
@@ -432,7 +474,11 @@ $expected_resolver$;
 
       IF NOT FOUND
         OR pg_catalog.pg_get_userbyid(current_profile_function.proowner) <> 'postgres'
-        OR current_profile_function.prosrc IS DISTINCT FROM expected_current_profile_body
+        OR pg_catalog.btrim(pg_catalog.regexp_replace(
+          current_profile_function.prosrc, '[[:space:]]+', ' ', 'g'
+        )) IS DISTINCT FROM pg_catalog.btrim(pg_catalog.regexp_replace(
+          expected_current_profile_body, '[[:space:]]+', ' ', 'g'
+        ))
         OR NOT current_profile_function.prosecdef
         OR current_profile_function.proconfig IS DISTINCT FROM ARRAY['search_path=""']::text[]
         OR current_profile_function.provolatile <> 's'
@@ -461,7 +507,11 @@ $expected_resolver$;
 
       IF NOT FOUND
         OR pg_catalog.pg_get_userbyid(active_profile_function.proowner) <> 'postgres'
-        OR active_profile_function.prosrc IS DISTINCT FROM expected_active_profile_body
+        OR pg_catalog.btrim(pg_catalog.regexp_replace(
+          active_profile_function.prosrc, '[[:space:]]+', ' ', 'g'
+        )) IS DISTINCT FROM pg_catalog.btrim(pg_catalog.regexp_replace(
+          expected_active_profile_body, '[[:space:]]+', ' ', 'g'
+        ))
         OR NOT active_profile_function.prosecdef
         OR active_profile_function.proconfig IS DISTINCT FROM ARRAY['search_path=""']::text[]
         OR active_profile_function.provolatile <> 's'
@@ -490,7 +540,11 @@ $expected_resolver$;
 
       IF NOT FOUND
         OR pg_catalog.pg_get_userbyid(admin_function.proowner) <> 'postgres'
-        OR admin_function.prosrc IS DISTINCT FROM expected_admin_body
+        OR pg_catalog.btrim(pg_catalog.regexp_replace(
+          admin_function.prosrc, '[[:space:]]+', ' ', 'g'
+        )) IS DISTINCT FROM pg_catalog.btrim(pg_catalog.regexp_replace(
+          expected_admin_body, '[[:space:]]+', ' ', 'g'
+        ))
         OR NOT admin_function.prosecdef
         OR admin_function.proconfig IS DISTINCT FROM ARRAY['search_path=""']::text[]
         OR admin_function.provolatile <> 's'
@@ -520,7 +574,11 @@ $expected_resolver$;
 
       IF NOT FOUND
         OR pg_catalog.pg_get_userbyid(resolver_function.proowner) <> 'postgres'
-        OR resolver_function.prosrc IS DISTINCT FROM expected_resolver_body
+        OR pg_catalog.btrim(pg_catalog.regexp_replace(
+          resolver_function.prosrc, '[[:space:]]+', ' ', 'g'
+        )) IS DISTINCT FROM pg_catalog.btrim(pg_catalog.regexp_replace(
+          expected_resolver_body, '[[:space:]]+', ' ', 'g'
+        ))
         OR NOT resolver_function.prosecdef
         OR resolver_function.proconfig IS DISTINCT FROM ARRAY['search_path=""']::text[]
         OR resolver_function.provolatile <> 's'
@@ -563,7 +621,7 @@ $expected_resolver$;
         OR privileged_fields_function.provolatile <> 'v'
         OR privileged_fields_function.prorettype <> 'trigger'::regtype
         OR privileged_fields_function.pronargs <> 0
-        OR language.lanname <> 'plpgsql'
+        OR privileged_fields_function.lanname <> 'plpgsql'
       THEN
         RAISE EXCEPTION 'Privileged user-field guard body or execution contract has drifted'
           USING ERRCODE = '55000';
@@ -989,8 +1047,6 @@ $expected_resolver$;
       OWNER TO nexa_strike_profile_provisioner;
     REVOKE CREATE ON SCHEMA private FROM nexa_strike_profile_provisioner;
   END IF;
-  REVOKE ALL ON FUNCTION private.handle_new_user()
-    FROM PUBLIC, anon, authenticated, service_role;
 
   PERFORM private.assert_nexa_profile_function_contract();
 
