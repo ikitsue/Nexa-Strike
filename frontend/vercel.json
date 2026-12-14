@@ -4,7 +4,7 @@
   "outputDirectory": "build",
   "rewrites": [
     {
-      "source": "/:path((?!_vercel/|api/).*)",
+      "source": "/:path((?!_vercel/|api/|\\.well-known/).*)",
       "destination": "/index.html"
     }
   ],
