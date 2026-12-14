@@ -5,6 +5,7 @@ import { useAuthStore } from '../store/authStore';
 import { useLanguage } from '../i18n';
 import ImageLightbox from '../components/ImageLightbox';
 import { useCookieConsent } from '../../../shared/consent/CookieConsent';
+import { getUtilityPlaceholderImage } from '../../../shared/utilityImages.js';
 import './MapDetail.css';
 
 const utilityColors = {
@@ -673,6 +674,17 @@ const MapDetail = () => {
     ].filter((image) => image.url)
     : [];
   const activeLineImage = lineZoomImages.find((image) => image.key === lineImageView) || lineZoomImages[0];
+  const activePointImageUrl = activePoint?.image_url
+    && !/\.(mp4|webm|mov|avi|mkv)$/i.test(activePoint.image_url)
+    ? activePoint.image_url
+    : null;
+  const activePointPlaceholderSrc = activePoint
+    && (activePointImageUrl || !activePoint.video_url)
+    ? getUtilityPlaceholderImage(activePoint.utility_type)
+    : null;
+  const showActivePointImage = activePointImageUrl
+    ? activePoint.utility_type !== 'line' || lineZoomImages.length === 0
+    : Boolean(activePointPlaceholderSrc);
 
   const toggleFilter = (type) => {
     setFilters((prev) => Object.fromEntries(
@@ -1147,12 +1159,17 @@ const MapDetail = () => {
                   </div>
                 )}
 
-                {activePoint.image_url
-                  && (activePoint.utility_type !== 'line' || lineZoomImages.length === 0)
-                  && !activePoint.image_url.match(/\.(mp4|webm|mov|avi|mkv)$/i) && (
+                {showActivePointImage && (
                   <ImageLightbox
-                    src={getFileUrl(activePoint.image_url)}
-                    fallbackSrc={getFileUrlFallbacks(activePoint.image_url)[1]}
+                    src={activePointImageUrl
+                      ? getFileUrl(activePointImageUrl)
+                      : activePointPlaceholderSrc}
+                    fallbackSrc={activePointImageUrl
+                      ? getFileUrlFallbacks(activePointImageUrl)[1]
+                      : undefined}
+                    missingImageSrc={activePointImageUrl
+                      ? activePointPlaceholderSrc
+                      : undefined}
                     alt={activePoint.name}
                     className="detail-image"
                     openLabel={t('viewImage')}

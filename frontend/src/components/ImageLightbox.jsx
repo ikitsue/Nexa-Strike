@@ -7,6 +7,7 @@ const MAX_ZOOM = 2.5;
 const ImageLightbox = ({
   src,
   fallbackSrc,
+  missingImageSrc,
   alt,
   className,
   loading,
@@ -98,7 +99,7 @@ const ImageLightbox = ({
     imageLayoutRef.current = null;
     setImageLayout(null);
     commitZoom({ scale: 1, x: 0, y: 0 });
-  }, [src]);
+  }, [src, missingImageSrc]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -125,6 +126,11 @@ const ImageLightbox = ({
   const handleImageError = () => {
     if (fallbackSrc && imageSrc !== fallbackSrc) {
       setImageSrc(fallbackSrc);
+      return;
+    }
+
+    if (missingImageSrc && imageSrc !== missingImageSrc) {
+      setImageSrc(missingImageSrc);
       return;
     }
 
