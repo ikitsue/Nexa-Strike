@@ -4,20 +4,33 @@ import HCaptcha from '@hcaptcha/react-hcaptcha';
 import { ticketsAPI, achievementsAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
 import { useLanguage } from '../i18n';
+import {
+  getContactTicketAccessState,
+  invokeTicketCreateIfProfileResolved,
+} from './contactTicketAccess.mjs';
 import './ContactUs.css';
+
+const ticketAccessMessageKeys = {
+  signed_out: 'ticketSignInRequired',
+  auth_loading: 'ticketAuthChecking',
+  profile_loading: 'ticketProfileChecking',
+  profile_unavailable: 'ticketProfileUnavailable',
+};
 
 const createInitialFormData = (user) => ({
   reporterName: user?.username || '',
   reporterEmail: user?.email || '',
   title: '',
-  category: 'bug',
+  category: user?.banned ? 'ban_appeal' : 'bug',
   priority: 'normal',
   message: '',
 });
 
 const ContactUs = () => {
   const { t } = useLanguage();
-  const { user } = useAuthStore();
+  const { user, authStatus, profileStatus } = useAuthStore();
+  const authState = { user, authStatus, profileStatus };
+  const ticketAccessState = getContactTicketAccessState(authState);
   const location = useLocation();
   const captchaRef = React.useRef(null);
   const [formData, setFormData] = React.useState(() => createInitialFormData(user));
@@ -28,17 +41,20 @@ const ContactUs = () => {
   const [achievementError, setAchievementError] = React.useState(false);
 
   React.useEffect(() => {
-    if (!user?.email) return;
     setFormData((current) => ({
       ...current,
-      reporterName: current.reporterName || user.username || '',
-      reporterEmail: user.email,
+      reporterName: current.reporterName || user?.username || '',
+      reporterEmail: user?.email || '',
+      category: user?.banned
+        ? 'ban_appeal'
+        : current.category === 'ban_appeal' ? 'bug' : current.category,
+      ...(user?.banned ? { title: '', message: '' } : {}),
     }));
-  }, [user?.email, user?.username]);
+  }, [user?.authUserId, user?.banned, user?.email, user?.username]);
 
   React.useEffect(() => {
     const report = location.state?.utilityReport;
-    if (!report) return;
+    if (!report || user?.banned) return;
 
     setFormData((current) => ({
       ...current,
@@ -54,7 +70,7 @@ const ContactUs = () => {
         t('reportNadeTicketMessage'),
       ].join('\n'),
     }));
-  }, [location.state, t]);
+  }, [location.state, t, user?.banned]);
 
   const handleChange = (event) => {
     setSubmissionState('');
@@ -71,6 +87,14 @@ const ContactUs = () => {
     setSubmissionState('');
     setSubmissionError('');
 
+    const currentAuthState = useAuthStore.getState();
+    const currentTicketAccessState = getContactTicketAccessState(currentAuthState);
+    if (currentTicketAccessState !== 'ready') {
+      setSubmissionState('error');
+      setSubmissionError(t(ticketAccessMessageKeys[currentTicketAccessState]));
+      return;
+    }
+
     if (!captchaToken) {
       setSubmissionState('captcha');
       return;
@@ -78,14 +102,22 @@ const ContactUs = () => {
 
     setIsSubmitting(true);
     try {
-      await ticketsAPI.create({
-        reporterName: formData.reporterName.trim(),
-        reporterEmail: formData.reporterEmail.trim(),
-        title: formData.title.trim(),
-        category: formData.category,
-        priority: formData.priority,
-        message: formData.message.trim(),
-      }, captchaToken);
+      const ticketCreation = invokeTicketCreateIfProfileResolved(
+        useAuthStore.getState(),
+        () => ticketsAPI.create({
+          reporterName: formData.reporterName.trim(),
+          title: formData.title.trim(),
+          category: formData.category,
+          priority: formData.priority,
+          message: formData.message.trim(),
+        }, captchaToken),
+      );
+      if (ticketCreation.accessState !== 'ready') {
+        setSubmissionState('error');
+        setSubmissionError(t(ticketAccessMessageKeys[ticketCreation.accessState]));
+        return;
+      }
+      await ticketCreation.request;
 
       setSubmissionState('saved');
       setFormData(createInitialFormData(user));
@@ -117,6 +149,14 @@ const ContactUs = () => {
         <div className="contact-content">
           <div className="contact-form-section">
             <h2>{t('sendMessageTitle')}</h2>
+            {ticketAccessState !== 'ready' ? (
+              <p className="form-note" role="note">
+                {t(ticketAccessMessageKeys[ticketAccessState])}
+                {ticketAccessState === 'signed_out' && (
+                  <> {' '}<Link to="/login">{t('login')}</Link></>
+                )}
+              </p>
+            ) : (
             <form onSubmit={handleSubmit} className="contact-form">
               <p className="form-note ticket-warning" role="note">
                 {t('ticketStorageNotice')}
@@ -172,9 +212,7 @@ const ContactUs = () => {
                   required
                   readOnly={Boolean(user)}
                 />
-                {user
-                  ? <small>{t('ticketAccountEmailNotice')}</small>
-                  : <small>{t('ticketGuestEmailNotice')}</small>}
+                <small>{t('ticketAccountEmailNotice')}</small>
               </div>
 
               <div className="form-group">
@@ -199,10 +237,16 @@ const ContactUs = () => {
                   value={formData.category}
                   onChange={handleChange}
                 >
-                  <option value="bug">{t('bug')}</option>
-                  <option value="feature">{t('feature')}</option>
-                  <option value="account">{t('account')}</option>
-                  <option value="other">{t('other')}</option>
+                  {user?.banned ? (
+                    <option value="ban_appeal">{t('ban_appeal')}</option>
+                  ) : (
+                    <>
+                      <option value="bug">{t('bug')}</option>
+                      <option value="feature">{t('feature')}</option>
+                      <option value="account">{t('account')}</option>
+                      <option value="other">{t('other')}</option>
+                    </>
+                  )}
                 </select>
               </div>
 
@@ -255,6 +299,7 @@ const ContactUs = () => {
                 {isSubmitting ? t('saving') : t('submitTicket')}
               </button>
             </form>
+            )}
           </div>
         </div>
       </div>

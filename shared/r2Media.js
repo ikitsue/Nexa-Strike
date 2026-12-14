@@ -1,17 +1,4 @@
-const PRODUCTION_MEDIA_API_URL = 'https://nexa-strike.com/api/media';
-
-const getMediaApiUrl = () => {
-  const configuredUrl = import.meta.env?.VITE_MEDIA_API_URL;
-  if (configuredUrl) return configuredUrl;
-  if (
-    typeof window !== 'undefined'
-    && window.location.protocol !== 'file:'
-    && !(window.location.hostname === '127.0.0.1' && window.location.port === '43127')
-  ) {
-    return `${window.location.origin}/api/media`;
-  }
-  return PRODUCTION_MEDIA_API_URL;
-};
+import { requestMediaApi as sendMediaApiRequest } from './mediaApiClient.mjs';
 
 const getAccessToken = async (supabase) => {
   const { data, error } = await supabase.auth.getSession();
@@ -20,31 +7,19 @@ const getAccessToken = async (supabase) => {
   return data.session.access_token;
 };
 
-const requestMediaApi = async (supabase, payload) => {
-  const token = await getAccessToken(supabase);
-  let response;
-  try {
-    response = await fetch(getMediaApiUrl(), {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    throw new Error('Media service is unavailable. Please try again.');
-  }
-
-  let result;
-  try {
-    result = await response.json();
-  } catch {
-    throw new Error('Media service returned an invalid response');
-  }
-  if (!response.ok) throw new Error(result.error || 'Media request failed');
-  return result;
-};
+const requestMediaApi = (supabase, payload) => sendMediaApiRequest({
+  configuration: {
+    environment: import.meta.env?.VITE_MEDIA_API_ENV,
+    url: import.meta.env?.VITE_MEDIA_API_URL,
+    allowedOrigins: import.meta.env?.VITE_MEDIA_API_ALLOWED_ORIGINS,
+    mode: import.meta.env?.MODE,
+    isDevelopmentServer: import.meta.env?.DEV === true,
+    isProductionBuild: import.meta.env?.PROD === true,
+    runtimeOrigin: typeof window === 'undefined' ? undefined : window.location.origin,
+  },
+  getAccessToken: () => getAccessToken(supabase),
+  payload,
+});
 
 export const uploadImageToR2 = async (supabase, file, kind, mapId = null) => {
   const extension = file?.name?.slice(file.name.lastIndexOf('.')).toLowerCase() || '';
@@ -63,7 +38,10 @@ export const uploadImageToR2 = async (supabase, file, kind, mapId = null) => {
     try {
       await requestMediaApi(supabase, { action: 'discard', key });
     } catch (cleanupError) {
-      console.error('Unverified image cleanup was not completed:', cleanupError?.message || 'Unknown error');
+      console.warn(
+        'R2 staging cleanup was not completed; the staged object may remain:',
+        cleanupError?.message || 'Unknown error',
+      );
     }
   };
 
@@ -84,7 +62,11 @@ export const uploadImageToR2 = async (supabase, file, kind, mapId = null) => {
   }
 
   try {
-    return await requestMediaApi(supabase, { action: 'complete', key });
+    const result = await requestMediaApi(supabase, { action: 'complete', key });
+    if (result.r2Cleanup?.status === 'not_performed') {
+      console.warn('Image was published, but its staging object was not deleted from R2.');
+    }
+    return result;
   } catch (error) {
     await discardUpload();
     throw error;
@@ -92,17 +74,54 @@ export const uploadImageToR2 = async (supabase, file, kind, mapId = null) => {
 };
 
 export const deleteR2Image = async (supabase, url) => {
-  if (!url || typeof url !== 'string') return;
-  if (!/^https:\/\//i.test(url) || url.startsWith(import.meta.env?.VITE_SUPABASE_URL || '')) return;
-  await requestMediaApi(supabase, { action: 'delete', url });
+  if (!url || typeof url !== 'string') return { status: 'skipped' };
+  if (!/^https:\/\//i.test(url) || url.startsWith(import.meta.env?.VITE_SUPABASE_URL || '')) {
+    return { status: 'skipped' };
+  }
+
+  const result = await requestMediaApi(supabase, { action: 'delete', url });
+  if (result?.alreadyDeleted || result?.status === 'completed') {
+    return { status: 'completed' };
+  }
+  if (result?.status === 'pending' || result?.status === 'processing') {
+    return { status: result.status, requestId: result.requestId };
+  }
+  return { status: 'unconfirmed' };
 };
 
 export const deleteR2Images = async (supabase, urls) => {
   const uniqueUrls = [...new Set(urls.filter(Boolean))];
   const results = await Promise.allSettled(uniqueUrls.map((url) => deleteR2Image(supabase, url)));
+  const report = {
+    requested: uniqueUrls.length,
+    completed: 0,
+    pending: 0,
+    failed: 0,
+    skipped: 0,
+  };
+
   results.forEach((result) => {
     if (result.status === 'rejected') {
-      console.error('Image cleanup was not completed:', result.reason?.message || 'Unknown error');
+      report.failed += 1;
+      console.error(
+        'R2 image deletion request failed; the object may remain:',
+        result.reason?.message || 'Unknown error',
+      );
+      return;
+    }
+
+    if (result.value.status === 'completed') {
+      report.completed += 1;
+    } else if (result.value.status === 'pending' || result.value.status === 'processing') {
+      report.pending += 1;
+      console.warn('R2 image deletion is pending; object removal is not confirmed.');
+    } else if (result.value.status === 'skipped') {
+      report.skipped += 1;
+    } else {
+      report.failed += 1;
+      console.error('R2 image deletion response did not confirm object removal.');
     }
   });
+
+  return report;
 };

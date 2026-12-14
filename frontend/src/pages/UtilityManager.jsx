@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { isActiveAdminProfile } from '../../../shared/adminAccess.mjs';
 import { mapsAPI, getFileUrl, utilityPointsAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../i18n';
+import { readLocalStorage, writeLocalStorage } from '../../../shared/browserStorage.mjs';
 import './UtilityManager.css';
 
 const initialUtilityFilters = {
@@ -13,7 +15,7 @@ const initialUtilityFilters = {
 };
 
 const getUtilityManagerPreferences = (mapId) => {
-  const savedPreferences = localStorage.getItem(`nexastrike-utility-manager-preferences-${mapId}`);
+  const savedPreferences = readLocalStorage(`nexastrike-utility-manager-preferences-${mapId}`);
   if (!savedPreferences) {
     return { utilityFilters: initialUtilityFilters, selectedTeam: 'all' };
   }
@@ -101,7 +103,7 @@ const UtilityManager = () => {
       return;
     }
 
-    localStorage.setItem(
+    writeLocalStorage(
       `nexastrike-utility-manager-preferences-${mapQueryId}`,
       JSON.stringify({ utilityFilters, selectedTeam }),
     );
@@ -414,13 +416,13 @@ const UtilityManager = () => {
 
   useEffect(() => {
     // Check if user is admin
-    if (!user || user.role !== 'admin') {
+    if (!isActiveAdminProfile(user)) {
       navigate('/');
       return;
     }
 
     fetchMaps();
-  }, [user?.id, user?.role, navigate, fetchMaps]);
+  }, [user?.id, user?.role, user?.banned, navigate, fetchMaps]);
 
   useEffect(() => {
     if (maps.length === 0) return;

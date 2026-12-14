@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { isActiveAdminProfile } from '../../../shared/adminAccess.mjs';
 import { ticketsAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
 import { useLanguage } from '../i18n';
@@ -45,7 +46,11 @@ const MyTickets = () => {
     setSavingTicketId(ticketId);
     setError('');
     try {
-      await ticketsAPI.addReply(ticketId, message, user.role === 'admin' ? 'admin' : 'customer');
+      await ticketsAPI.addReply(
+        ticketId,
+        message,
+        isActiveAdminProfile(user) ? 'admin' : 'customer',
+      );
       form.reset();
       await loadTickets();
     } catch (replyError) {
