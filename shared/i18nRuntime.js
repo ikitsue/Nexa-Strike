@@ -66,13 +66,7 @@ export const getInitialLanguage = () => {
     console.error('Could not read the saved language preference:', error);
   }
 
-  const browserLanguages = typeof navigator === 'undefined'
-    ? []
-    : Array.isArray(navigator.languages)
-      ? navigator.languages
-      : [navigator.language];
-
-  return browserLanguages.map(normalizeLanguage).find(Boolean) || 'en';
+  return 'en';
 };
 
 export const localizeApiMessage = (message, t, fallbackKey) => {
