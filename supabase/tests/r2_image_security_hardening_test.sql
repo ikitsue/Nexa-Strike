@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(41);
+SELECT plan(42);
 \ir fixtures/jwt_claim_compatibility.sql
 
 INSERT INTO auth.users (
@@ -145,6 +145,26 @@ SELECT ok(
   AND NOT has_table_privilege('authenticated', 'private.r2_upload_rate_limits', 'SELECT')
   AND NOT has_table_privilege('authenticated', 'private.r2_image_deletions', 'SELECT'),
   'request, lease, and rate-limit rows are not directly readable'
+);
+SELECT is(
+  (
+    SELECT count(*)::integer
+    FROM pg_catalog.pg_policy AS policy
+    WHERE policy.polrelid = ANY(ARRAY[
+      'private.r2_image_deletion_legacy_transfers'::regclass::oid,
+      'private.r2_image_deletion_requests'::regclass::oid,
+      'private.r2_image_deletions'::regclass::oid,
+      'private.r2_upload_rate_limits'::regclass::oid
+    ])
+      AND policy.polname = 'deny direct API access'
+      AND NOT policy.polpermissive
+      AND policy.polcmd = '*'
+      AND policy.polroles = ARRAY[0::oid]
+      AND pg_catalog.pg_get_expr(policy.polqual, policy.polrelid) = 'false'
+      AND pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid) = 'false'
+  ),
+  4,
+  'private R2 tables have explicit restrictive deny policies'
 );
 SELECT ok(
   NOT has_table_privilege('service_role', 'private.r2_image_deletion_requests', 'INSERT')
