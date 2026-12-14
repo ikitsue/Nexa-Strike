@@ -35,12 +35,12 @@ function AdminOnly({ children }) {
   const { user, authReady, authStatus, profileStatus } = useAuthStore();
   const { t } = useLanguage();
 
-  if (!authReady) {
-    return <div className="loading">{t('checkingAccess')}</div>;
-  }
-
   if (isActiveAdminProfile(user)) {
     return children;
+  }
+
+  if (!authReady) {
+    return <div className="loading">{t('checkingAccess')}</div>;
   }
 
   if (authStatus === 'authenticated' && profileStatus !== 'resolved') {
