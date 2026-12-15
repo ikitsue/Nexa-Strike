@@ -191,7 +191,7 @@ npm run migrate:images -- --apply
 
 The apply mode copies supported images from public Supabase buckets to deterministic `legacy/<bucket>/<path>` keys, verifies each destination by reading it back and comparing its checksum, and only then updates matching database references. It never removes source objects. Re-running it safely retries failures and skips matching destination objects; conflicting destination contents are reported as failures. Keep the report for the migration record and inspect failures before retrying. Do not run `--apply` until the inventory and access model have been reviewed.
 
-The database-backed upload limiter is global across Vercel instances and implements a per-user hour window. Existing public Supabase images and private-bucket objects remain untouched; private buckets continue to be skipped by migration.
+The media API no longer enforces a per-user hourly upload limit. Existing public Supabase images and private-bucket objects remain untouched; private buckets continue to be skipped by migration.
 
 ### Ticket system
 

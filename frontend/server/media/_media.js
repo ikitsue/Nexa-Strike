@@ -154,11 +154,6 @@ const createMediaHandler = ({
   createSupabaseClient,
   createStorage = createR2MediaStorageFromEnv,
   validatePublicImage = isValidImage,
-  consumeRateLimit = async (supabase) => {
-    const { data, error } = await supabase.rpc('consume_r2_upload_rate_limit');
-    if (error) throw error;
-    return data === true;
-  },
 } = {}) => async (req, res) => {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -346,15 +341,6 @@ const createMediaHandler = ({
     if (kind === 'utility' && !mapId) {
       return res.status(400).json({ error: 'Map identifier is required' });
     }
-    try {
-      if (!await consumeRateLimit(supabase, user.id)) {
-        return res.status(429).json({ error: 'Upload limit reached. Try again later.' });
-      }
-    } catch (error) {
-      console.error('Global image upload rate limit failed', { code: error?.code });
-      return res.status(503).json({ error: 'Upload service is temporarily unavailable' });
-    }
-
     const id = randomUUID();
     const keyPrefix = {
       map: 'maps',

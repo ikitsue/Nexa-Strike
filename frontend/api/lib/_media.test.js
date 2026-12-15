@@ -283,7 +283,6 @@ const makeExistingPublicStorage = (overrides = {}) => makeStorage({
 });
 
 const defaultRpc = async (name, args = {}) => {
-  if (name === 'consume_r2_upload_rate_limit') return { data: true, error: null };
   throw new Error(`Unexpected RPC: ${name}`);
 };
 
@@ -297,7 +296,6 @@ const runHandler = async ({
   storage = makeStorage(),
   storageFactory = () => storage,
   rpc = defaultRpc,
-  consumeRateLimit,
   validatePublicImage,
 } = {}) => {
   const handler = createMediaHandler({
@@ -323,7 +321,6 @@ const runHandler = async ({
       },
     }),
     createStorage: storageFactory,
-    consumeRateLimit,
     validatePublicImage,
   });
   const req = { method: 'POST', headers: { authorization }, body };
@@ -387,15 +384,12 @@ test('rejects restricted uploads from non-admin profiles', async () => {
   assert.equal(res.statusCode, 403);
 });
 
-test('rejects banned profiles before accessing the rate limiter', async () => {
-  let rateLimitCalls = 0;
+test('rejects banned profiles', async () => {
   const { res } = await runHandler({
     banned: true,
-    consumeRateLimit: async () => { rateLimitCalls += 1; return true; },
     body: { action: 'presign', kind: 'map', extension: '.png', contentType: 'image/png', size: 10 },
   });
   assert.equal(res.statusCode, 403);
-  assert.equal(rateLimitCalls, 0);
 });
 
 test('rejects a valid Auth session whose profile needs reconciliation', async () => {
@@ -1594,18 +1588,17 @@ test('rejects discard keys that are not valid staged uploads', async () => {
   assert.equal(storageCreations, 0);
 });
 
-test('enforces the rate limit across separate handler instances', async () => {
-  let sharedCounter = 0;
-  const sharedRpc = async (name) => {
-    if (name === 'consume_r2_upload_rate_limit') {
-      sharedCounter += 1;
-      return { data: sharedCounter <= 10, error: null };
-    }
-    return defaultRpc(name);
-  };
-  for (let attempt = 0; attempt < 10; attempt += 1) {
+test('allows repeated uploads without calling the upload rate limiter', async () => {
+  let rateLimitCalls = 0;
+  for (let attempt = 0; attempt < 11; attempt += 1) {
     const result = await runHandler({
-      rpc: sharedRpc,
+      rpc: async (name, args) => {
+        if (name === 'consume_r2_upload_rate_limit') {
+          rateLimitCalls += 1;
+          return { data: false, error: null };
+        }
+        return defaultRpc(name, args);
+      },
       body: {
         action: 'presign',
         kind: 'map',
@@ -1616,30 +1609,5 @@ test('enforces the rate limit across separate handler instances', async () => {
     });
     assert.equal(result.res.statusCode, 200);
   }
-  const limited = await runHandler({
-    rpc: sharedRpc,
-    body: {
-      action: 'presign',
-      kind: 'map',
-      extension: '.png',
-      contentType: 'image/png',
-      size: VALID_IMAGE.length,
-    },
-  });
-  assert.equal(limited.res.statusCode, 429);
-  assert.equal(sharedCounter, 11);
-});
-
-test('fails closed when the global limiter is unavailable', async () => {
-  const { res } = await runHandler({
-    consumeRateLimit: async () => { throw new Error('database unavailable'); },
-    body: {
-      action: 'presign',
-      kind: 'map',
-      extension: '.png',
-      contentType: 'image/png',
-      size: VALID_IMAGE.length,
-    },
-  });
-  assert.equal(res.statusCode, 503);
+  assert.equal(rateLimitCalls, 0);
 });
