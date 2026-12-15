@@ -29,7 +29,7 @@ const Home = () => {
       {/* Hero Section */}
       <section
         className="hero-section"
-        style={{ '--hero-image': 'url("/images/ancient.jpg")' }}
+        style={{ '--hero-image': 'url("/images/ancient.png")' }}
       >
         <div className="hero-content">
           <p className="hero-kicker">NEXASTRIKE <span aria-hidden="true">/</span> CS2</p>

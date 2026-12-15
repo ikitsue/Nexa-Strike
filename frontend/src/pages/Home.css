@@ -155,7 +155,7 @@
 .map-card-image {
   width: 100%;
   height: clamp(150px, 18vw, 210px);
-  object-fit: cover;
+  object-fit: contain;
   display: block;
   border-bottom: 1px solid rgba(81, 139, 177, 0.18);
 }
@@ -200,7 +200,7 @@
   background-color: #071324;
   background-image:
     linear-gradient(90deg, rgba(5, 13, 25, 0.99) 0%, rgba(5, 13, 25, 0.94) 39%, rgba(5, 13, 25, 0.52) 100%),
-    url('/images/ancient.jpg');
+    url('/images/ancient.png');
   background-position: center, 58% center;
   background-size: cover;
   border: 1px solid var(--border);

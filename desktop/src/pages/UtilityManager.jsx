@@ -376,6 +376,7 @@ const UtilityManager = () => {
 
   const orderMaps = (mapsList) => {
     const mapPool = ['ancient', 'anubis', 'dust ii', 'inferno', 'cache', 'nuke', 'mirage'];
+    const competitiveModeMapNames = ['cobblestone'];
     const ancientSeasonMapNames = ['stronghold', 'warden', 'alpine', 'sanctum wingman'];
     const wingmanMapNames = ['el dorado wingman', 'debris wingman'];
 
@@ -383,17 +384,21 @@ const UtilityManager = () => {
     const normalizedCategory = (cat) => String(cat || '').toLowerCase();
 
     const officialMaps = mapsList.filter((map) => mapPool.includes(normalizedName(map.name)));
+    const competitiveMaps = mapsList.filter((map) => competitiveModeMapNames.includes(normalizedName(map.name)));
     const premierMaps = mapsList.filter((map) => {
       const name = normalizedName(map.name);
       const cat = normalizedCategory(map.category);
       const isPremierCategory = !map.category || ['premier mod', 'mode competitive', 'competitive mode'].includes(cat);
-      return !mapPool.includes(name) && !ancientSeasonMapNames.includes(name) && !wingmanMapNames.includes(name) && isPremierCategory;
+      return !mapPool.includes(name) && !competitiveModeMapNames.includes(name) && !ancientSeasonMapNames.includes(name) && !wingmanMapNames.includes(name) && isPremierCategory;
     });
     const wingmanMaps = mapsList.filter((map) => (normalizedCategory(map.category) === 'wingman' || wingmanMapNames.includes(normalizedName(map.name))) && !ancientSeasonMapNames.includes(normalizedName(map.name)));
     const ancientSeasonMaps = mapsList.filter((map) => ancientSeasonMapNames.includes(normalizedName(map.name)) || normalizedCategory(map.category) === 'map des ancien saison');
-    const comingSoonMaps = mapsList.filter((map) => normalizedCategory(map.category) === 'à venir' || normalizedCategory(map.category) === 'coming soon');
+    const comingSoonMaps = mapsList.filter((map) => (
+      !competitiveModeMapNames.includes(normalizedName(map.name))
+      && (normalizedCategory(map.category) === 'à venir' || normalizedCategory(map.category) === 'coming soon')
+    ));
 
-    const uniqueOrdered = [...officialMaps, ...premierMaps, ...wingmanMaps, ...ancientSeasonMaps, ...comingSoonMaps];
+    const uniqueOrdered = [...officialMaps, ...competitiveMaps, ...premierMaps, ...wingmanMaps, ...ancientSeasonMaps, ...comingSoonMaps];
     const seen = new Set();
     return uniqueOrdered.filter((map) => {
       if (seen.has(map.id)) return false;

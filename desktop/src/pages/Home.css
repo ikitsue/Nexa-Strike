@@ -155,7 +155,7 @@
 .map-card-image {
   width: 100%;
   height: clamp(150px, 18vw, 210px);
-  object-fit: cover;
+  object-fit: contain;
   display: block;
   border-bottom: 1px solid rgba(81, 139, 177, 0.18);
 }
