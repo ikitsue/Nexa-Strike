@@ -1,6 +1,6 @@
 {
   "name": "cs2-utility-frontend",
-  "version": "1.4.6",
+  "version": "1.4.7",
   "description": "Frontend for CS2 Utility App",
   "private": true,
   "engines": {
