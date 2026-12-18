@@ -8,7 +8,8 @@ import './EasterEgg.css';
 
 const EasterEgg = () => {
   const { language, t } = useLanguage();
-  const { user, authReady } = useAuthStore();
+  const { authUserId, authReady, authStatus } = useAuthStore();
+  const hasAuthenticatedSession = authStatus === 'authenticated' && Boolean(authUserId);
   const [suggesters, setSuggesters] = useState([]);
   const [loadingSuggesters, setLoadingSuggesters] = useState(true);
   const [suggestersError, setSuggestersError] = useState(false);
@@ -89,7 +90,7 @@ const EasterEgg = () => {
   useEffect(() => {
     let cancelled = false;
 
-    if (!user?.authUserId) {
+    if (!hasAuthenticatedSession) {
       setExplorerUnlocked(false);
       setMobileUnlocked(false);
       setAchievementLoading(false);
@@ -121,7 +122,7 @@ const EasterEgg = () => {
     return () => {
       cancelled = true;
     };
-  }, [user?.authUserId]);
+  }, [hasAuthenticatedSession, authUserId]);
 
   const handleUnlockExplorer = async () => {
     setAchievementLoading(true);
@@ -148,12 +149,7 @@ const EasterEgg = () => {
           <div className="easter-egg__icon" aria-hidden="true">🎯</div>
           <h1>{t('easterEggGreeting')}</h1>
           <p>{t('easterEggDescription')}</p>
-          {!authReady ? (
-            <button className="easter-egg__badge" type="button" disabled>
-              <span aria-hidden="true">★</span>
-              {t('easterEggCheckingSignIn')}
-            </button>
-          ) : user?.authUserId ? (
+          {hasAuthenticatedSession ? (
             <button
               className="easter-egg__badge"
               type="button"
@@ -163,6 +159,11 @@ const EasterEgg = () => {
             >
               <span aria-hidden="true">★</span>
               {t('easterEggUnlockExplorer')}
+            </button>
+          ) : !authReady ? (
+            <button className="easter-egg__badge" type="button" disabled>
+              <span aria-hidden="true">★</span>
+              {t('easterEggCheckingSignIn')}
             </button>
           ) : (
             <Link className="easter-egg__badge" to="/login">
