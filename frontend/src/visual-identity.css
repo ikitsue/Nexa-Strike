@@ -69,6 +69,10 @@ textarea {
   font: inherit;
 }
 
+textarea {
+  resize: vertical;
+}
+
 button,
 a,
 input,
