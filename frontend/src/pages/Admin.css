@@ -179,12 +179,12 @@
 }
 
 .btn-approve {
-  background-color: #4caf50;
-  color: white;
+  background-color: var(--accent);
+  color: #1d1008;
 }
 
 .btn-approve:hover {
-  background-color: #45a049;
+  background-color: var(--accent-strong);
   transform: translateY(-2px);
 }
 
@@ -820,7 +820,7 @@
   padding: 1.25rem;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.8);
+  background: var(--surface);
 }
 .announcement-form-row { display: grid; grid-template-columns: 220px 1fr; gap: 1rem; }
 .announcement-form label { display: grid; gap: 0.5rem; color: var(--text); font-weight: 700; }
@@ -831,7 +831,7 @@
   padding: 0.75rem;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: rgba(15, 23, 42, 0.95);
+  background: var(--surface-raised);
   color: var(--text);
 }
 .announcement-admin-list { display: grid; gap: 1rem; }
@@ -843,12 +843,12 @@
   padding: 1rem 1.25rem;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.8);
+  background: var(--surface);
 }
 .announcement-admin-kind { color: var(--orange); font-size: 0.75rem; font-weight: 800; text-transform: uppercase; }
 .announcement-admin-card h3 { margin: 0.35rem 0; }
-.announcement-admin-card p { margin: 0.35rem 0 0.5rem; color: #cbd5e1; }
-.announcement-admin-card time { color: #94a3b8; font-size: 0.85rem; }
+.announcement-admin-card p { margin: 0.35rem 0 0.5rem; color: var(--muted); }
+.announcement-admin-card time { color: var(--muted); font-size: 0.85rem; }
 .automatic-line-admin-list { display: grid; gap: 1rem; }
 .automatic-line-admin-card {
   display: grid;
@@ -857,14 +857,14 @@
   align-items: center;
   padding: 1rem 1.25rem;
   border: 1px solid var(--border);
-  border-left: 4px solid #38bdf8;
+  border-left: 4px solid var(--accent);
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.8);
+  background: var(--surface);
 }
-.automatic-line-admin-type { color: #38bdf8; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; }
+.automatic-line-admin-type { color: var(--orange); font-size: 0.75rem; font-weight: 800; text-transform: uppercase; }
 .automatic-line-admin-card h3 { margin: 0.35rem 0; }
-.automatic-line-admin-card p { margin: 0.35rem 0 0.5rem; color: #cbd5e1; }
-.automatic-line-admin-card time { color: #94a3b8; font-size: 0.85rem; }
+.automatic-line-admin-card p { margin: 0.35rem 0 0.5rem; color: var(--muted); }
+.automatic-line-admin-card time { color: var(--muted); font-size: 0.85rem; }
 @media (max-width: 640px) {
   .announcement-form-row { grid-template-columns: 1fr; }
   .announcement-admin-card { grid-template-columns: 1fr; }

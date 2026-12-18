@@ -3,18 +3,18 @@
 .activity-section { margin-bottom: 2rem; }
 .activity-section h2 { margin-bottom: 1rem; color: var(--text); }
 .activity-announcements, .activity-list { display: grid; gap: 1rem; }
-.activity-announcement { border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 12px; background: rgba(15,23,42,.8); padding: 1.25rem; }
-.activity-announcement--maintenance { border-left-color: #f59e0b; }
-.activity-announcement--update { border-left-color: #38bdf8; }
+.activity-announcement { border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 12px; background: var(--surface); padding: 1.25rem; }
+.activity-announcement--maintenance { border-left-color: var(--orange); }
+.activity-announcement--update { border-left-color: var(--accent); }
 .activity-announcement__kind { color: var(--orange); font-weight: 800; text-transform: uppercase; font-size: .75rem; }
 .activity-announcement h3, .activity-line h3 { margin: .35rem 0; }
 .activity-announcement p { margin: .5rem 0; color: var(--text); }
-.activity-announcement time, .activity-line time { color: #94a3b8; font-size: .85rem; }
-.activity-line { display: grid; grid-template-columns: 12px minmax(0,1fr) auto; align-items: center; gap: 1rem; border: 1px solid var(--border); border-radius: 12px; background: rgba(15,23,42,.8); padding: 1rem 1.25rem; }
-.activity-line__dot { width: 10px; height: 10px; border-radius: 50%; background: #38bdf8; box-shadow: 0 0 10px #38bdf8; }
-.activity-line__content p { margin: .15rem 0; color: #94a3b8; }
+.activity-announcement time, .activity-line time { color: var(--muted); font-size: .85rem; }
+.activity-line { display: grid; grid-template-columns: 12px minmax(0,1fr) auto; align-items: center; gap: 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 1rem 1.25rem; }
+.activity-line__dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent-soft); }
+.activity-line__content p { margin: .15rem 0; color: var(--muted); }
 .activity-line__link { color: var(--orange); text-decoration: none; font-weight: 700; }
-.activity-empty, .activity-loading { color: #94a3b8; }
+.activity-empty, .activity-loading { color: var(--muted); }
 @media (max-width:640px) {
   .activity-page { padding:1rem; }
   .activity-line { grid-template-columns:12px minmax(0,1fr); }
