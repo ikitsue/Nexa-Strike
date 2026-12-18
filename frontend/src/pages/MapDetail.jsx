@@ -703,6 +703,7 @@ const MapDetail = () => {
     : Boolean(activePointPlaceholderSrc);
 
   const toggleFilter = (type) => {
+    setSelectedPoint(null);
     setFilters((prev) => Object.fromEntries(
       Object.keys(initialFilters).map((filterType) => [
         filterType,
@@ -901,7 +902,10 @@ const MapDetail = () => {
                   <button
                     key={team}
                     className={`team-button ${selectedTeam === team ? 'active' : ''}`}
-                    onClick={() => setSelectedTeam(team)}
+                    onClick={() => {
+                      setSelectedPoint(null);
+                      setSelectedTeam(team);
+                    }}
                   >
                     {team === 'all' ? t('allTeams') : team.toUpperCase()}
                   </button>
