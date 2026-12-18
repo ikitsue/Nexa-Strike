@@ -1,6 +1,6 @@
 {
   "name": "cs2-utility-desktop",
-  "version": "1.4.3",
+  "version": "1.4.7",
   "description": "NexaStrike desktop app",
   "main": "public/electron.js",
   "homepage": "./",
@@ -43,6 +43,8 @@
     "files": [
       "build/**/*",
       "public/electron.js",
+      "public/developmentServer.js",
+      "public/navigationPolicy.js",
       "public/preload.js",
       "public/nexastrike-icon.png",
       "public/nexastrike-icon.ico"

@@ -1,67 +1,84 @@
-const { spawn } = require('child_process');
-const http = require('http');
+const { spawn } = require('node:child_process');
+const os = require('node:os');
+const path = require('node:path');
+const electronBinary = require('electron');
 
-const ports = [3000, 3001, 3002, 3003, 3004, 3005, 3006];
-const requestTimeoutMs = 800;
+const signalExitCode = (signal) => {
+  const signalNumber = os.constants.signals[signal];
+  return Number.isInteger(signalNumber) ? 128 + signalNumber : 1;
+};
 
-function waitForUrl(url) {
-  return new Promise((resolve, reject) => {
-    const req = http.get(url, (res) => {
-      res.resume();
-      resolve(url);
+const launchElectron = ({
+  spawnProcess = spawn,
+  parentProcess = process,
+  executable = electronBinary,
+  cwd = path.resolve(__dirname, '..'),
+  logger = console,
+} = {}) => {
+  let child;
+  try {
+    child = spawnProcess(executable, ['.'], {
+      cwd,
+      stdio: 'inherit',
+      env: {
+        ...parentProcess.env,
+        NEXASTRIKE_ELECTRON_DEV: '1',
+      },
     });
-
-    req.setTimeout(requestTimeoutMs, () => {
-      req.destroy();
-      reject(new Error(`Timeout waiting for ${url}`));
-    });
-
-    req.on('error', reject);
-  });
-}
-
-async function resolveStartUrl() {
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    for (const port of ports) {
-      const candidateUrl = `http://127.0.0.1:${port}`;
-      try {
-        await waitForUrl(candidateUrl);
-        return candidateUrl;
-      } catch {
-        // continue until the dev server becomes available
-      }
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 500));
+  } catch (error) {
+    logger.error('Failed to start Electron:', error);
+    parentProcess.exitCode = 1;
+    return undefined;
   }
 
-  return 'http://127.0.0.1:3000';
+  let settled = false;
+  const signalHandlers = new Map();
+  const removeSignalHandlers = () => {
+    for (const [signal, handler] of signalHandlers) {
+      parentProcess.removeListener(signal, handler);
+    }
+    signalHandlers.clear();
+  };
+
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    const handler = () => {
+      if (settled) return;
+      try {
+        child.kill(signal);
+      } catch (error) {
+        logger.error(`Failed to forward ${signal} to Electron:`, error);
+        parentProcess.exitCode = 1;
+      }
+    };
+    signalHandlers.set(signal, handler);
+    parentProcess.on(signal, handler);
+  }
+
+  child.once('error', (error) => {
+    if (settled) return;
+    settled = true;
+    removeSignalHandlers();
+    logger.error('Failed to start Electron:', error);
+    parentProcess.exitCode = 1;
+  });
+
+  child.once('exit', (code, signal) => {
+    if (settled) return;
+    settled = true;
+    removeSignalHandlers();
+    if (signal) {
+      logger.error(`Electron exited after receiving ${signal}.`);
+    }
+    parentProcess.exitCode = signal
+      ? signalExitCode(signal)
+      : code === null ? 1 : code;
+  });
+
+  return child;
+};
+
+if (require.main === module) {
+  launchElectron();
 }
 
-async function main() {
-  const startUrl = await resolveStartUrl();
-  console.log(`Launching Electron at ${startUrl}`);
-
-  const electronBinary = process.platform === 'win32' ? 'electron.cmd' : 'electron';
-  const child = spawn(electronBinary, ['.'], {
-    stdio: 'inherit',
-    env: {
-      ...process.env,
-      ELECTRON_START_URL: startUrl,
-    },
-  });
-
-  child.on('exit', (code) => {
-    process.exit(code ?? 0);
-  });
-
-  child.on('error', (error) => {
-    console.error('Failed to start Electron:', error);
-    process.exit(1);
-  });
-}
-
-main().catch((error) => {
-  console.error('Unable to start Electron:', error);
-  process.exit(1);
-});
+module.exports = { launchElectron };

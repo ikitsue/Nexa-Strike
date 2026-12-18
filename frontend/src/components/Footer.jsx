@@ -4,6 +4,7 @@ import { useLanguage } from '../i18n';
 import { useCookieConsent } from '../../../shared/consent/CookieConsent';
 import { achievementsAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
+import { version as appVersion } from '../../package.json';
 import './Footer.css';
 
 const Footer = () => {
@@ -13,7 +14,6 @@ const Footer = () => {
   const [cookieAchievementLoading, setCookieAchievementLoading] = React.useState(false);
   const [cookieAchievementError, setCookieAchievementError] = React.useState(false);
   const currentYear = new Date().getFullYear();
-  const appVersion = window.__APP_VERSION__ || 'dev';
   const { openSettings } = useCookieConsent();
   const handleCookieEgg = async () => {
     if (!authReady || cookieAchievementLoading) return;
@@ -60,7 +60,7 @@ const Footer = () => {
             <li><Link to="/maps">{t('maps')}</Link></li>
             <li><Link to="/suggestions">{t('suggestions')}</Link></li>
             <li><Link to="/download">{t('download')}</Link></li>
-            <li><a href="https://github.com/ikitsue" target="_blank" rel="noopener noreferrer">{t('github')}</a></li>
+            <li><a href="https://github.com/ikitsue/Nexa-Strike" target="_blank" rel="noopener noreferrer">{t('github')}</a></li>
           </ul>
         </div>
 
@@ -116,7 +116,7 @@ const Footer = () => {
               <span aria-hidden="true">🍪</span>
               {t('footerCookieEgg')}
             </button>
-            <a href="https://github.com/ikitsue" target="_blank" rel="noopener noreferrer" aria-label={t('github')}>
+            <a href="https://github.com/ikitsue/Nexa-Strike" target="_blank" rel="noopener noreferrer" aria-label={t('github')}>
               <i className="fab fa-github" aria-hidden="true"></i> {t('github')}
             </a>
             <details className="footer-contact-menu">

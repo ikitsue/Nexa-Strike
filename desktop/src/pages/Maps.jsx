@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { getFileUrl, getFileUrlFallbacks, mapsAPI } from '../api/supabaseApi';
 import { Link } from 'react-router-dom';
 import { useLanguage } from '../i18n';
+import { getMapArtworkImageUrl } from '../../../shared/mapArtwork.js';
 import './Home.css';
 
 const Maps = () => {
@@ -21,6 +22,7 @@ const Maps = () => {
 
   // Maps du pool officiel
   const mapPool = ['ancient', 'anubis', 'dust ii', 'inferno', 'cache', 'nuke', 'mirage'];
+  const competitiveModeMapNames = ['cobblestone'];
   const ancientSeasonMapNames = ['stronghold', 'warden', 'alpine', 'sanctum wingman'];
   const wingmanMapNames = ['el dorado wingman', 'debris wingman'];
 
@@ -47,11 +49,13 @@ const Maps = () => {
     const name = map.name.toLowerCase();
     const cat = (map.category || '').toLowerCase();
     const isPremierCategory = !map.category || ['premier mod', 'mode competitive', 'competitive mode'].includes(cat);
-    return !mapPool.includes(name) && !ancientSeasonMapNames.includes(name) && !wingmanMapNames.includes(name) && isPremierCategory;
+    return competitiveModeMapNames.includes(name) || (
+      !mapPool.includes(name) && !ancientSeasonMapNames.includes(name) && !wingmanMapNames.includes(name) && isPremierCategory
+    );
   });
   const wingmanMaps = maps.filter(map => (map.category === 'Wingman' || wingmanMapNames.includes(map.name.toLowerCase())) && !ancientSeasonMapNames.includes(map.name.toLowerCase()));
   const ancientSeasonMaps = maps.filter(map => ancientSeasonMapNames.includes(map.name.toLowerCase()) || map.category === 'Map des ancien saison');
-  const avvenirMaps = maps.filter(map => map.category === 'À venir');
+  const avvenirMaps = maps.filter(map => map.category === 'À venir' && !competitiveModeMapNames.includes(map.name.toLowerCase()));
 
   return (
     <div className="home">
@@ -67,7 +71,7 @@ const Maps = () => {
             <Link key={map.id} to={`/map/${map.id}`} className="map-card">
               {map.image_url && (
                 <img 
-                  src={getFileUrl(map.image_url)}
+                  src={getMapArtworkImageUrl(map.name) || getFileUrl(map.image_url)}
                   alt={map.name}
                   className="map-card-image"
                   onError={(event) => handleMapImageError(event, map.image_url)}
@@ -91,7 +95,7 @@ const Maps = () => {
               <Link key={map.id} to={`/map/${map.id}`} className="map-card">
                 {map.image_url && (
                   <img 
-                    src={getFileUrl(map.image_url)}
+                    src={getMapArtworkImageUrl(map.name) || getFileUrl(map.image_url)}
                     alt={map.name}
                     className="map-card-image"
                     onError={(event) => handleMapImageError(event, map.image_url)}
@@ -116,7 +120,7 @@ const Maps = () => {
               <Link key={map.id} to={`/map/${map.id}`} className="map-card">
                 {map.image_url && (
                   <img 
-                    src={getFileUrl(map.image_url)}
+                    src={getMapArtworkImageUrl(map.name) || getFileUrl(map.image_url)}
                     alt={map.name}
                     className="map-card-image"
                     onError={(event) => handleMapImageError(event, map.image_url)}
@@ -141,7 +145,7 @@ const Maps = () => {
               <Link key={map.id} to={`/map/${map.id}`} className="map-card">
                 {map.image_url && (
                   <img 
-                    src={getFileUrl(map.image_url)}
+                    src={getMapArtworkImageUrl(map.name) || getFileUrl(map.image_url)}
                     alt={map.name}
                     className="map-card-image"
                     onError={(event) => handleMapImageError(event, map.image_url)}
@@ -166,7 +170,7 @@ const Maps = () => {
               <Link key={map.id} to={`/map/${map.id}`} className="map-card">
                 {map.image_url && (
                   <img 
-                    src={getFileUrl(map.image_url)}
+                    src={getMapArtworkImageUrl(map.name) || getFileUrl(map.image_url)}
                     alt={map.name}
                     className="map-card-image"
                     onError={(event) => handleMapImageError(event, map.image_url)}

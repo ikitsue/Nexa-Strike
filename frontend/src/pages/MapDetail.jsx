@@ -5,6 +5,9 @@ import { useAuthStore } from '../store/authStore';
 import { useLanguage } from '../i18n';
 import ImageLightbox from '../components/ImageLightbox';
 import { useCookieConsent } from '../../../shared/consent/CookieConsent';
+import { readLocalStorage, writeLocalStorage } from '../../../shared/browserStorage.mjs';
+import { getUtilityPlaceholderImage } from '../../../shared/utilityImages.js';
+import { getMapArtworkImageUrl, getNukeLowerFloorImageUrl } from '../../../shared/mapArtwork.js';
 import './MapDetail.css';
 
 const utilityColors = {
@@ -53,7 +56,7 @@ const normalizeFilters = (savedFilters) => {
 };
 
 const getMapDetailPreferences = (mapId) => {
-  const savedPreferences = localStorage.getItem(`nexastrike-map-detail-preferences-${mapId}`);
+  const savedPreferences = readLocalStorage(`nexastrike-map-detail-preferences-${mapId}`);
   if (!savedPreferences) {
     return { filters: initialFilters, selectedTeam: 'all' };
   }
@@ -111,9 +114,11 @@ const MapDetail = () => {
   const [youtubeIntroCompletedKey, setYoutubeIntroCompletedKey] = useState(null);
   const [lineImageView, setLineImageView] = useState('zoom_in');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [filters, setFilters] = useState(() => getMapDetailPreferences(id).filters);
   const [zoom, setZoom] = useState(100);
   const [rotation, setRotation] = useState(0);
+  const [showNukeLowerFloor, setShowNukeLowerFloor] = useState(false);
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -154,7 +159,7 @@ const MapDetail = () => {
       return;
     }
 
-    localStorage.setItem(
+    writeLocalStorage(
       `nexastrike-map-detail-preferences-${id}`,
       JSON.stringify({ filters, selectedTeam }),
     );
@@ -162,6 +167,8 @@ const MapDetail = () => {
 
   useEffect(() => {
     const fetchData = async () => {
+      setLoading(true);
+      setLoadError(false);
       try {
         const mapResponse = await mapsAPI.getById(id);
         const fetchedPoints = mapResponse.data?.utility_points || [];
@@ -170,6 +177,7 @@ const MapDetail = () => {
         setSelectedPoint(null);
       } catch (error) {
         console.error('Error fetching map details:', error);
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
@@ -190,6 +198,10 @@ const MapDetail = () => {
     setLineImageView('zoom_in');
     setConsoleCommandMessage('');
   }, [selectedPoint?.id]);
+
+  useEffect(() => {
+    setShowNukeLowerFloor(false);
+  }, [id]);
 
   const copyConsoleCommand = async (command) => {
     try {
@@ -220,6 +232,7 @@ const MapDetail = () => {
 
   const orderMaps = (mapsList) => {
     const mapPool = ['ancient', 'anubis', 'dust ii', 'inferno', 'cache', 'nuke', 'mirage'];
+    const competitiveModeMapNames = ['cobblestone'];
     const ancientSeasonMapNames = ['stronghold', 'warden', 'alpine', 'sanctum wingman'];
     const wingmanMapNames = ['el dorado wingman', 'debris wingman'];
 
@@ -227,17 +240,21 @@ const MapDetail = () => {
     const normalizedCategory = (cat) => String(cat || '').toLowerCase();
 
     const officialMaps = mapsList.filter((map) => mapPool.includes(normalizedName(map.name)));
+    const competitiveMaps = mapsList.filter((map) => competitiveModeMapNames.includes(normalizedName(map.name)));
     const premiereMaps = mapsList.filter((map) => {
       const name = normalizedName(map.name);
       const cat = normalizedCategory(map.category);
       const isPremierCategory = !map.category || ['premier mod', 'mode competitive', 'competitive mode'].includes(cat);
-      return !mapPool.includes(name) && !ancientSeasonMapNames.includes(name) && !wingmanMapNames.includes(name) && isPremierCategory;
+      return !mapPool.includes(name) && !competitiveModeMapNames.includes(name) && !ancientSeasonMapNames.includes(name) && !wingmanMapNames.includes(name) && isPremierCategory;
     });
     const wingmanMaps = mapsList.filter((map) => (normalizedCategory(map.category) === 'wingman' || wingmanMapNames.includes(normalizedName(map.name))) && !ancientSeasonMapNames.includes(normalizedName(map.name)));
     const ancientSeasonMaps = mapsList.filter((map) => ancientSeasonMapNames.includes(normalizedName(map.name)) || normalizedCategory(map.category) === 'map des ancien saison');
-    const comingSoonMaps = mapsList.filter((map) => normalizedCategory(map.category) === 'à venir' || normalizedCategory(map.category) === 'coming soon');
+    const comingSoonMaps = mapsList.filter((map) => (
+      !competitiveModeMapNames.includes(normalizedName(map.name))
+      && (normalizedCategory(map.category) === 'à venir' || normalizedCategory(map.category) === 'coming soon')
+    ));
 
-    const uniqueOrdered = [...officialMaps, ...premiereMaps, ...wingmanMaps, ...ancientSeasonMaps, ...comingSoonMaps];
+    const uniqueOrdered = [...officialMaps, ...competitiveMaps, ...premiereMaps, ...wingmanMaps, ...ancientSeasonMaps, ...comingSoonMaps];
     const seen = new Set();
     return uniqueOrdered.filter((map) => {
       if (seen.has(map.id)) return false;
@@ -420,6 +437,7 @@ const MapDetail = () => {
   }, []);
 
   if (loading) return <div className="loading">{t('loading')}</div>;
+  if (loadError) return <div className="loading" role="alert">{t('mapDetailLoadError')}</div>;
   if (!map) return <div className="loading">{t('mapNotFound')}</div>;
 
   const normalizeTeam = (team) => {
@@ -672,6 +690,17 @@ const MapDetail = () => {
     ].filter((image) => image.url)
     : [];
   const activeLineImage = lineZoomImages.find((image) => image.key === lineImageView) || lineZoomImages[0];
+  const activePointImageUrl = activePoint?.image_url
+    && !/\.(mp4|webm|mov|avi|mkv)$/i.test(activePoint.image_url)
+    ? activePoint.image_url
+    : null;
+  const activePointPlaceholderSrc = activePoint
+    && (activePointImageUrl || !activePoint.video_url)
+    ? getUtilityPlaceholderImage(activePoint.utility_type)
+    : null;
+  const showActivePointImage = activePointImageUrl
+    ? activePoint.utility_type !== 'line' || lineZoomImages.length === 0
+    : Boolean(activePointPlaceholderSrc);
 
   const toggleFilter = (type) => {
     setFilters((prev) => Object.fromEntries(
@@ -756,6 +785,14 @@ const MapDetail = () => {
     && preferences.externalMedia
     && youtubeIntroCompletedKey !== youtubeIntroKey,
   );
+  const isCurrentMap = String(map?.id) === String(id);
+  const isNukeMap = isCurrentMap && map?.name?.trim().toLowerCase() === 'nuke';
+  const isShowingNukeLowerFloor = isNukeMap && showNukeLowerFloor;
+  const mapImageUrl = isCurrentMap
+    ? isShowingNukeLowerFloor
+      ? getNukeLowerFloorImageUrl()
+      : getMapArtworkImageUrl(map?.name) || (map?.image_url ? getFileUrl(map.image_url) : null)
+    : null;
 
   return (
     <div className="map-detail">
@@ -904,6 +941,18 @@ const MapDetail = () => {
                 <button className="toolbar-btn" onClick={rotateRight} title={t('rotateRight')}>
                   ↻
                 </button>
+                {isNukeMap && (
+                  <button
+                    type="button"
+                    className="toolbar-btn"
+                    aria-label={t(isShowingNukeLowerFloor ? 'showNukeMainFloor' : 'showNukeLowerFloor')}
+                    aria-pressed={isShowingNukeLowerFloor}
+                    onClick={() => setShowNukeLowerFloor((showing) => !showing)}
+                    title={t(isShowingNukeLowerFloor ? 'showNukeMainFloor' : 'showNukeLowerFloor')}
+                  >
+                    {isShowingNukeLowerFloor ? '↥' : '↧'}
+                  </button>
+                )}
               </div>
               <div className="toolbar-group">
                 <button className="toolbar-btn" onClick={() => setZoom((prev) => Math.max(prev - 10, 50))} title={t('zoomOut')}>
@@ -960,11 +1009,15 @@ const MapDetail = () => {
                     transition: isDragging ? 'none' : 'transform 0.2s ease-out',
                   }}
                 >
-                  {map.image_url && (
-                    <img src={getFileUrl(map.image_url)} alt={map.name} className="map-image-display" />
+                  {mapImageUrl && (
+                    <img
+                      src={mapImageUrl}
+                      alt={t(isShowingNukeLowerFloor ? 'nukeLowerFloorMap' : 'mapImageAlt', { mapName: map.name })}
+                      className="map-image-display"
+                    />
                   )}
 
-                  {mapConnectors.length > 0 && (
+                  {!isShowingNukeLowerFloor && mapConnectors.length > 0 && (
                     <svg className="map-point-connectors" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                       {mapConnectors.map(({ point, parent }) => (
                         <line
@@ -978,7 +1031,7 @@ const MapDetail = () => {
                     </svg>
                   )}
 
-                  {mapVisiblePoints.map((point) => {
+                  {!isShowingNukeLowerFloor && mapVisiblePoints.map((point) => {
                     const position = getPointPosition(point);
                     const group = point.utility_type === 'line_group' ? point : null;
                     const groupChild = getLineGroupForPoint(point);
@@ -1146,12 +1199,17 @@ const MapDetail = () => {
                   </div>
                 )}
 
-                {activePoint.image_url
-                  && (activePoint.utility_type !== 'line' || lineZoomImages.length === 0)
-                  && !activePoint.image_url.match(/\.(mp4|webm|mov|avi|mkv)$/i) && (
+                {showActivePointImage && (
                   <ImageLightbox
-                    src={getFileUrl(activePoint.image_url)}
-                    fallbackSrc={getFileUrlFallbacks(activePoint.image_url)[1]}
+                    src={activePointImageUrl
+                      ? getFileUrl(activePointImageUrl)
+                      : activePointPlaceholderSrc}
+                    fallbackSrc={activePointImageUrl
+                      ? getFileUrlFallbacks(activePointImageUrl)[1]
+                      : undefined}
+                    missingImageSrc={activePointImageUrl
+                      ? activePointPlaceholderSrc
+                      : undefined}
                     alt={activePoint.name}
                     className="detail-image"
                     openLabel={t('viewImage')}

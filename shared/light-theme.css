@@ -103,7 +103,7 @@
 :root[data-theme='light'] .hero-section {
   background-image:
     linear-gradient(90deg, rgba(239, 247, 252, 0.98) 0%, rgba(239, 247, 252, 0.92) 39%, rgba(239, 247, 252, 0.34) 100%),
-    url('/images/ancient.jpg');
+    url('/images/ancient.png');
   border-color: var(--border);
   border-left-color: var(--accent);
 }

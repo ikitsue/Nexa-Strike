@@ -1,18 +1,17 @@
 {
   "version": 2,
-  "builds": [
-    {
-      "src": "package.json",
-      "use": "@vercel/static-build",
-      "config": {
-        "distDir": "build"
-      }
-    }
-  ],
+  "buildCommand": "npm exec -- vite build",
+  "outputDirectory": "build",
   "rewrites": [
     {
-      "source": "/:path((?!_vercel/).*)",
+      "source": "/:path((?!_vercel/|api/|\\.well-known/).*)",
       "destination": "/index.html"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/r2-deletion",
+      "schedule": "0 3 * * *"
     }
   ]
 }

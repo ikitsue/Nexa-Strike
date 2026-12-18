@@ -1,0 +1,40 @@
+\set ON_ERROR_STOP on
+
+BEGIN;
+SELECT plan(1);
+
+CREATE TEMP TABLE auth_user_id_migration_context ON COMMIT DROP AS
+SELECT pg_catalog.replace(pg_catalog.gen_random_uuid()::text, '-', '') AS token;
+
+INSERT INTO public.users (email, username, role)
+SELECT
+  pg_catalog.format('pre-migration-%s@example.invalid', token),
+  pg_catalog.format('pre_migration_%s', token),
+  'user'
+FROM auth_user_id_migration_context;
+
+CREATE TEMP TABLE auth_user_id_profile_before ON COMMIT DROP AS
+SELECT
+  profile.id,
+  pg_catalog.to_jsonb(profile) AS original_row
+FROM public.users AS profile
+CROSS JOIN auth_user_id_migration_context AS context
+WHERE profile.email = pg_catalog.format('pre-migration-%s@example.invalid', context.token);
+
+\ir '../../migrations/20261114114233_add_auth_user_id_profile_provisioning.sql'
+
+SELECT ok(
+  (SELECT count(*) = 1 FROM auth_user_id_profile_before)
+  AND EXISTS (
+    SELECT 1
+    FROM public.users AS profile
+    JOIN auth_user_id_profile_before AS before_migration
+      ON profile.id = before_migration.id
+    WHERE profile.auth_user_id IS NULL
+      AND (pg_catalog.to_jsonb(profile) - 'auth_user_id') = before_migration.original_row
+  ),
+  'migration preserves a pre-existing profile without linking it'
+);
+
+SELECT * FROM finish();
+ROLLBACK;

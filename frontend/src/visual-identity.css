@@ -682,6 +682,7 @@ summary:focus-visible {
 :root .suggestion-form,
 :root .suggestion-card,
 :root .profile-card,
+:root .no-suggestions,
 :root .suggestion-item,
 :root .suggestion-row,
 :root .empty-state,

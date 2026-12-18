@@ -1,23 +1,23 @@
 {
   "name": "nexastrike",
-  "version": "1.4.3",
-  "description": "**Version**: 1.4.3  \r **Statut**: 🟢 Production Ready  \r **Date**: May 28, 2026",
+  "version": "1.4.7",
+  "description": "**Version**: 1.4.7  \r **Statut**: 🟢 Production Ready  \r **Date**: May 28, 2026",
   "main": "add-remaining-maps.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ikitsue/cs2-utility-web-site.git"
+    "url": "git+https://github.com/ikitsue/Nexa-Strike.git"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "bugs": {
-    "url": "https://github.com/ikitsue/cs2-utility-web-site/issues"
+    "url": "https://github.com/ikitsue/Nexa-Strike/issues"
   },
-  "homepage": "https://github.com/ikitsue/cs2-utility-web-site#readme",
+  "homepage": "https://github.com/ikitsue/Nexa-Strike#readme",
   "dependencies": {
     "@supabase/supabase-js": "^2.108.2",
     "pg": "^8.21.0"

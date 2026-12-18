@@ -7,3 +7,5 @@
 .env.local
 .env.*.local
 functions/.env
+/forensics
+audit-readonly-v2-design.md

@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { isActiveAdminProfile } from '../../../shared/adminAccess.mjs';
 import { mapsAPI, getFileUrl, utilityPointsAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../i18n';
+import { readLocalStorage, writeLocalStorage } from '../../../shared/browserStorage.mjs';
 import './UtilityManager.css';
 
 const initialUtilityFilters = {
@@ -13,7 +15,7 @@ const initialUtilityFilters = {
 };
 
 const getUtilityManagerPreferences = (mapId) => {
-  const savedPreferences = localStorage.getItem(`nexastrike-utility-manager-preferences-${mapId}`);
+  const savedPreferences = readLocalStorage(`nexastrike-utility-manager-preferences-${mapId}`);
   if (!savedPreferences) {
     return { utilityFilters: initialUtilityFilters, selectedTeam: 'all' };
   }
@@ -101,7 +103,7 @@ const UtilityManager = () => {
       return;
     }
 
-    localStorage.setItem(
+    writeLocalStorage(
       `nexastrike-utility-manager-preferences-${mapQueryId}`,
       JSON.stringify({ utilityFilters, selectedTeam }),
     );
@@ -374,6 +376,7 @@ const UtilityManager = () => {
 
   const orderMaps = (mapsList) => {
     const mapPool = ['ancient', 'anubis', 'dust ii', 'inferno', 'cache', 'nuke', 'mirage'];
+    const competitiveModeMapNames = ['cobblestone'];
     const ancientSeasonMapNames = ['stronghold', 'warden', 'alpine', 'sanctum wingman'];
     const wingmanMapNames = ['el dorado wingman', 'debris wingman'];
 
@@ -381,17 +384,21 @@ const UtilityManager = () => {
     const normalizedCategory = (cat) => String(cat || '').toLowerCase();
 
     const officialMaps = mapsList.filter((map) => mapPool.includes(normalizedName(map.name)));
+    const competitiveMaps = mapsList.filter((map) => competitiveModeMapNames.includes(normalizedName(map.name)));
     const premierMaps = mapsList.filter((map) => {
       const name = normalizedName(map.name);
       const cat = normalizedCategory(map.category);
       const isPremierCategory = !map.category || ['premier mod', 'mode competitive', 'competitive mode'].includes(cat);
-      return !mapPool.includes(name) && !ancientSeasonMapNames.includes(name) && !wingmanMapNames.includes(name) && isPremierCategory;
+      return !mapPool.includes(name) && !competitiveModeMapNames.includes(name) && !ancientSeasonMapNames.includes(name) && !wingmanMapNames.includes(name) && isPremierCategory;
     });
     const wingmanMaps = mapsList.filter((map) => (normalizedCategory(map.category) === 'wingman' || wingmanMapNames.includes(normalizedName(map.name))) && !ancientSeasonMapNames.includes(normalizedName(map.name)));
     const ancientSeasonMaps = mapsList.filter((map) => ancientSeasonMapNames.includes(normalizedName(map.name)) || normalizedCategory(map.category) === 'map des ancien saison');
-    const comingSoonMaps = mapsList.filter((map) => normalizedCategory(map.category) === 'à venir' || normalizedCategory(map.category) === 'coming soon');
+    const comingSoonMaps = mapsList.filter((map) => (
+      !competitiveModeMapNames.includes(normalizedName(map.name))
+      && (normalizedCategory(map.category) === 'à venir' || normalizedCategory(map.category) === 'coming soon')
+    ));
 
-    const uniqueOrdered = [...officialMaps, ...premierMaps, ...wingmanMaps, ...ancientSeasonMaps, ...comingSoonMaps];
+    const uniqueOrdered = [...officialMaps, ...competitiveMaps, ...premierMaps, ...wingmanMaps, ...ancientSeasonMaps, ...comingSoonMaps];
     const seen = new Set();
     return uniqueOrdered.filter((map) => {
       if (seen.has(map.id)) return false;
@@ -414,13 +421,13 @@ const UtilityManager = () => {
 
   useEffect(() => {
     // Check if user is admin
-    if (!user || user.role !== 'admin') {
+    if (!isActiveAdminProfile(user)) {
       navigate('/');
       return;
     }
 
     fetchMaps();
-  }, [user?.id, user?.role, navigate, fetchMaps]);
+  }, [user?.id, user?.role, user?.banned, navigate, fetchMaps]);
 
   useEffect(() => {
     if (maps.length === 0) return;

@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getFileUrl, getFileUrlFallbacks, mapsAPI } from '../api/supabaseApi';
 import { useCookieConsent } from '../../../shared/consent/CookieConsent';
+import { readLocalStorage, writeLocalStorage } from '../../../shared/browserStorage.mjs';
 import { useLanguage } from '../i18n';
 import ImageLightbox from '../components/ImageLightbox';
+import { getUtilityPlaceholderImage } from '../../../shared/utilityImages.js';
 import './UtilityDetail.css';
 
 const videoExtensions = /\.(mp4|webm|mov|avi|mkv)$/i;
@@ -100,7 +102,7 @@ const UtilityDetail = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [bookmarked, setBookmarked] = useState(
-    () => localStorage.getItem(`nexastrike-utility-bookmark-${mapId}-${pointId}`) === 'true',
+    () => readLocalStorage(`nexastrike-utility-bookmark-${mapId}-${pointId}`) === 'true',
   );
   const [actionMessage, setActionMessage] = useState('');
   const [youtubeIntroCompletedKey, setYoutubeIntroCompletedKey] = useState(null);
@@ -137,7 +139,7 @@ const UtilityDetail = () => {
   }, [mapId, pointId]);
 
   useEffect(() => {
-    setBookmarked(localStorage.getItem(`nexastrike-utility-bookmark-${mapId}-${pointId}`) === 'true');
+    setBookmarked(readLocalStorage(`nexastrike-utility-bookmark-${mapId}-${pointId}`) === 'true');
     setActionMessage('');
   }, [mapId, pointId]);
 
@@ -151,6 +153,9 @@ const UtilityDetail = () => {
 
   const videoUrl = point?.video_url || (videoExtensions.test(point?.image_url || '') ? point.image_url : null);
   const imageUrl = point?.image_url && !videoExtensions.test(point.image_url) ? point.image_url : null;
+  const utilityPlaceholderSrc = point && !videoUrl
+    ? getUtilityPlaceholderImage(point.utility_type)
+    : null;
   const youtubeEmbedUrl = videoUrl && /^https?:\/\//i.test(videoUrl) ? getYouTubeEmbedUrl(videoUrl) : null;
   const youtubeIntroKey = youtubeEmbedUrl ? `${mapId}:${pointId}:${youtubeEmbedUrl}` : null;
 
@@ -197,12 +202,10 @@ const UtilityDetail = () => {
 
   const toggleBookmark = () => {
     const nextValue = !bookmarked;
-    try {
-      localStorage.setItem(`nexastrike-utility-bookmark-${mapId}-${pointId}`, String(nextValue));
+    if (writeLocalStorage(`nexastrike-utility-bookmark-${mapId}-${pointId}`, String(nextValue))) {
       setBookmarked(nextValue);
       setActionMessage('');
-    } catch (error) {
-      console.error('Failed to save utility bookmark:', error);
+    } else {
       setActionMessage(t('bookmarkSaveError'));
     }
   };
@@ -236,11 +239,12 @@ const UtilityDetail = () => {
     }
   };
 
-  const renderImage = (url, alt = point.name || '') => (
+  const renderImage = (url, alt = point.name || '', { isAsset = false, missingImageSrc } = {}) => (
     <ImageLightbox
       className="utility-detail__image"
-      src={getFileUrl(url)}
-      fallbackSrc={getFileUrlFallbacks(url)[1]}
+      src={isAsset ? url : getFileUrl(url)}
+      fallbackSrc={isAsset ? undefined : getFileUrlFallbacks(url)[1]}
+      missingImageSrc={missingImageSrc}
       alt={alt}
       openLabel={t('viewImage')}
       closeLabel={t('close')}
@@ -319,7 +323,9 @@ const UtilityDetail = () => {
             ) : videoUrl && !/^https?:\/\//i.test(videoUrl) ? (
               <video className="utility-detail__video" src={getFileUrl(videoUrl)} controls preload="metadata" />
             ) : imageUrl ? (
-              renderImage(imageUrl)
+              renderImage(imageUrl, point.name, { missingImageSrc: utilityPlaceholderSrc })
+            ) : utilityPlaceholderSrc ? (
+              renderImage(utilityPlaceholderSrc, point.name, { isAsset: true })
             ) : map.image_url ? (
               renderImage(map.image_url)
             ) : videoUrl ? (

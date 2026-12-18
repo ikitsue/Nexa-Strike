@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { SpeedInsights } from '@vercel/speed-insights/react';
 import { Analytics } from '@vercel/analytics/react';
+import { isActiveAdminProfile } from '../../shared/adminAccess.mjs';
 import { CookieConsentProvider, useCookieConsent } from '../../shared/consent/CookieConsent';
 import Layout from './components/Layout';
 import Home from './pages/Home';
@@ -31,14 +32,22 @@ import { useAuthStore } from './store/authStore';
 import { useLanguage } from './i18n';
 
 function AdminOnly({ children }) {
-  const { user, authReady } = useAuthStore();
+  const { user, authReady, authStatus, profileStatus } = useAuthStore();
   const { t } = useLanguage();
+
+  if (isActiveAdminProfile(user)) {
+    return children;
+  }
 
   if (!authReady) {
     return <div className="loading">{t('checkingAccess')}</div>;
   }
 
-  return user?.role === 'admin' ? children : <Navigate to="/" replace />;
+  if (authStatus === 'authenticated' && profileStatus !== 'resolved') {
+    return <div className="loading">{t('checkingAccess')}</div>;
+  }
+
+  return <Navigate to="/" replace />;
 }
 
 function AppRoutes() {

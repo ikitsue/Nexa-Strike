@@ -2,6 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getFileUrl, getFileUrlFallbacks, mapsAPI, utilityPointsAPI } from '../api/supabaseApi';
 import { useLanguage } from '../i18n';
+import {
+  getLocalStorageKeys,
+  readLocalStorage,
+  writeLocalStorage,
+} from '../../../shared/browserStorage.mjs';
+import { getUtilityPlaceholderImage } from '../../../shared/utilityImages.js';
 import ImageLightbox from '../components/ImageLightbox';
 import './UtilityDatabase.css';
 
@@ -13,12 +19,12 @@ const bookmarkStoragePrefix = 'nexastrike-utility-bookmark-';
 const getBookmarkKey = (point) => `${bookmarkStoragePrefix}${point.map_id}-${point.id}`;
 
 const readBookmarkedKeys = () => new Set(
-  Object.keys(localStorage)
-    .filter((key) => key.startsWith(bookmarkStoragePrefix) && localStorage.getItem(key) === 'true'),
+  getLocalStorageKeys()
+    .filter((key) => key.startsWith(bookmarkStoragePrefix) && readLocalStorage(key) === 'true'),
 );
 
 const readPreferences = () => {
-  const savedPreferences = localStorage.getItem(preferencesStorageKey);
+  const savedPreferences = readLocalStorage(preferencesStorageKey);
   if (!savedPreferences) return null;
 
   try {
@@ -159,7 +165,7 @@ const UtilityDatabase = () => {
   useEffect(() => {
     if (!mapsLoaded) return;
 
-    localStorage.setItem(
+    writeLocalStorage(
       preferencesStorageKey,
       JSON.stringify({
         mapIds: selectedMapIds,
@@ -258,7 +264,10 @@ const UtilityDatabase = () => {
     const isBookmarked = bookmarkedKeys.has(bookmarkKey);
 
     try {
-      localStorage.setItem(bookmarkKey, String(!isBookmarked));
+      if (!writeLocalStorage(bookmarkKey, String(!isBookmarked))) {
+        setBookmarkError(true);
+        return;
+      }
       setBookmarkError(false);
       setBookmarkedKeys((current) => {
         const next = new Set(current);
@@ -412,6 +421,7 @@ const UtilityDatabase = () => {
             {filteredPoints.map(({ point, category }) => {
                 const isVideo = videoExtensions.test(point.video_url || point.image_url || '');
                 const videoUrl = point.video_url || (isVideo ? point.image_url : null);
+                const utilityPlaceholderSrc = getUtilityPlaceholderImage(point.utility_type);
                 return (
                 <article key={`${point.map_id}-${point.id}`} className="utility-database__item">
                   <div className="utility-database__item-main">
@@ -462,6 +472,25 @@ const UtilityDatabase = () => {
                           className="utility-database__media"
                           src={getFileUrl(point.image_url)}
                           fallbackSrc={getFileUrlFallbacks(point.image_url)[1]}
+                          missingImageSrc={utilityPlaceholderSrc}
+                          alt={point.name || ''}
+                          loading="lazy"
+                          openLabel={t('viewImage')}
+                          closeLabel={t('close')}
+                          zoomInLabel={t('zoomIn')}
+                          zoomOutLabel={t('zoomOut')}
+                          resetZoomLabel={t('resetImageZoom')}
+                          zoomControlsLabel={t('imageZoomControls')}
+                        />
+                        <Link className="utility-database__open-page" to={`/db/${point.map_id}/${point.id}`}>
+                          {t('openPage')}
+                        </Link>
+                      </div>
+                    ) : utilityPlaceholderSrc ? (
+                      <div className="utility-database__media-actions">
+                        <ImageLightbox
+                          className="utility-database__media"
+                          src={utilityPlaceholderSrc}
                           alt={point.name || ''}
                           loading="lazy"
                           openLabel={t('viewImage')}
@@ -476,7 +505,7 @@ const UtilityDatabase = () => {
                         </Link>
                       </div>
                     ) : null}
-                    {!videoUrl && !point.image_url && (
+                    {!videoUrl && !point.image_url && !utilityPlaceholderSrc && (
                       <div className="utility-database__links">
                         <Link className="utility-database__open-page" to={`/db/${point.map_id}/${point.id}`}>
                           {t('openPage')}

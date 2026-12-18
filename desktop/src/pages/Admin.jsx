@@ -1,12 +1,21 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { isActiveAdminProfile } from '../../../shared/adminAccess.mjs';
 import { suggestionsAPI, mapsAPI, usersAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../i18n';
 import './Admin.css';
 
+const PROFILE_SYNC_WARNINGS = {
+  en: 'The ban succeeded, but local profile synchronization could not be confirmed.',
+  fr: 'Le bannissement a réussi, mais la synchronisation locale du profil n’a pas pu être confirmée.',
+  ru: 'Бан выполнен успешно, но локальную синхронизацию профиля подтвердить не удалось.',
+  es: 'El bloqueo se realizó correctamente, pero no se pudo confirmar la sincronización local del perfil.',
+  zh: '封禁已成功，但无法确认本地个人资料同步。',
+};
+
 const Admin = () => {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [suggestions, setSuggestions] = useState([]);
   const [users, setUsers] = useState([]);
   const [maps, setMaps] = useState([]);
@@ -55,7 +64,7 @@ const Admin = () => {
 
   useEffect(() => {
     // Check if user is admin
-    if (!user || user.role !== 'admin') {
+    if (!isActiveAdminProfile(user)) {
       navigate('/');
       return;
     }
@@ -79,19 +88,33 @@ const Admin = () => {
       );
     } catch (error) {
       console.error('Error updating suggestion:', error);
-      const errorMsg = error.response?.data?.error || error.message || 'Failed to update suggestion';
-      alert(errorMsg);
+      alert(t('suggestionUpdateFailed'));
     }
   };
 
   const handleBanUser = async (userId) => {
+    const currentUserId = useAuthStore.getState().user?.id;
+    if (!Number.isSafeInteger(currentUserId) || currentUserId <= 0 || currentUserId === userId) {
+      return;
+    }
+
     if (!banReason.trim()) {
       alert(t('enterBanReason'));
       return;
     }
 
     try {
-      await usersAPI.ban(userId, banReason);
+      const response = await usersAPI.ban(userId, banReason);
+      const profileSyncWarning =
+        response.profileSync?.status === 'failed'
+        || response.profileSync?.status === 'not_applied';
+      if (profileSyncWarning) {
+        console.error(
+          'The user was banned, but the current profile was not synchronized:',
+          response.profileSync,
+        );
+      }
+
       // Update local state
       setUsers(
         users.map((u) =>
@@ -100,11 +123,14 @@ const Admin = () => {
       );
       setBanReason('');
       setSelectedUserId(null);
-      alert(t('bannedSuccessfully'));
+      const confirmationMessages = [t('bannedSuccessfully')];
+      if (profileSyncWarning) {
+        confirmationMessages.push(PROFILE_SYNC_WARNINGS[language] || PROFILE_SYNC_WARNINGS.en);
+      }
+      alert(confirmationMessages.join('\n\n'));
     } catch (error) {
       console.error('Error banning user:', error);
-      const errorMsg = error.response?.data?.error || error.message || 'Failed to ban user';
-      alert(errorMsg);
+      alert(t('banUserFailed'));
     }
   };
 
@@ -120,8 +146,7 @@ const Admin = () => {
       alert(t('unbannedSuccessfully'));
     } catch (error) {
       console.error('Error unbanning user:', error);
-      const errorMsg = error.response?.data?.error || error.message || 'Failed to unban user';
-      alert(errorMsg);
+      alert(t('unbanUserFailed'));
     }
   };
 
@@ -207,7 +232,7 @@ const Admin = () => {
                         <strong>{t('by')}:</strong> {suggestion.users?.username || t('unknown')}
                       </span>
                       <span className="info-item">
-                        <strong>{t('date')}:</strong> {new Date(suggestion.created_at).toLocaleDateString()}
+                        <strong>{t('date')}:</strong> {new Date(suggestion.created_at).toLocaleDateString(language)}
                       </span>
                       <span className={`status ${suggestion.status}`}>
                         {t(suggestion.status)}
@@ -278,7 +303,7 @@ const Admin = () => {
                     <span className={`role-badge ${u.role}`}>{u.role}</span>
                   </div>
                   <div className="user-col-created">
-                    {new Date(u.created_at).toLocaleDateString()}
+                    {new Date(u.created_at).toLocaleDateString(language)}
                   </div>
                   <div className="user-col-status">
                     {u.banned ? (
@@ -295,7 +320,7 @@ const Admin = () => {
                       >
                         ↻ {t('unban')}
                       </button>
-                    ) : (
+                    ) : u.id === user?.id ? null : (
                       <button
                         className="btn-ban"
                         onClick={() => setSelectedUserId(u.id)}
@@ -306,7 +331,7 @@ const Admin = () => {
                   </div>
 
                   {/* Ban Reason Input */}
-                  {selectedUserId === u.id && !u.banned && (
+                  {selectedUserId === u.id && !u.banned && u.id !== user?.id && (
                     <div className="ban-input-section">
                       <input
                         type="text"
@@ -335,7 +360,7 @@ const Admin = () => {
                     <div className="ban-reason-display">
                       <strong>{t('reason')}:</strong> {u.ban_reason}
                       <br />
-                      <strong>{t('date')}:</strong> {new Date(u.banned_at).toLocaleString()}
+                      <strong>{t('date')}:</strong> {new Date(u.banned_at).toLocaleString(language)}
                     </div>
                   )}
                 </div>

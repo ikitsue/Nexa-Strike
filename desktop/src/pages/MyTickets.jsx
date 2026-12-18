@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { isActiveAdminProfile } from '../../../shared/adminAccess.mjs';
 import { ticketsAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
 import { useLanguage } from '../i18n';
@@ -7,7 +8,7 @@ import './AdminTickets.css';
 
 const MyTickets = () => {
   const { user, authReady } = useAuthStore();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const navigate = useNavigate();
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -45,7 +46,11 @@ const MyTickets = () => {
     setSavingTicketId(ticketId);
     setError('');
     try {
-      await ticketsAPI.addReply(ticketId, message, user.role === 'admin' ? 'admin' : 'customer');
+      await ticketsAPI.addReply(
+        ticketId,
+        message,
+        isActiveAdminProfile(user) ? 'admin' : 'customer',
+      );
       form.reset();
       await loadTickets();
     } catch (replyError) {
@@ -91,7 +96,7 @@ const MyTickets = () => {
                 <div className="ticket-meta">
                   <span><strong>{t('category')}:</strong> {t(ticket.category)}</span>
                   <span><strong>{t('priority')}:</strong> {t(ticket.priority)}</span>
-                  <span><strong>{t('updated')}:</strong> {new Date(ticket.updated_at).toLocaleString()}</span>
+                  <span><strong>{t('updated')}:</strong> {new Date(ticket.updated_at).toLocaleString(language)}</span>
                 </div>
 
                 <section className="ticket-conversation" aria-label={t('ticketConversation')}>
@@ -101,7 +106,7 @@ const MyTickets = () => {
                     <div className={`ticket-reply ${reply.author_role}`} key={reply.id}>
                       <p><strong>{reply.author_role === 'admin' ? t('supportTeam') : user?.username || t('you')}</strong></p>
                       <p>{reply.message}</p>
-                      <small>{new Date(reply.created_at).toLocaleString()}</small>
+                      <small>{new Date(reply.created_at).toLocaleString(language)}</small>
                     </div>
                   ))}
                   <form className="ticket-reply-form" onSubmit={(event) => handleReply(event, ticket.id)}>
