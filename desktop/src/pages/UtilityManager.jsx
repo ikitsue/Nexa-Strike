@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { isActiveAdminProfile } from '../../../shared/adminAccess.mjs';
-import { mapsAPI, getFileUrl, utilityPointsAPI } from '../api/supabaseApi';
+import { mapsAPI, getFileUrl, getFileUrlFallbacks, utilityPointsAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useLanguage } from '../i18n';
+import { getMapArtworkImageUrl } from '../../../shared/mapArtwork.js';
 import './UtilityManager.css';
 
 const initialUtilityFilters = {
@@ -885,29 +886,18 @@ const UtilityManager = () => {
     const pointX = Math.round((x / mapImageRef.current.offsetWidth) * 100);
     const pointY = Math.round((y / mapImageRef.current.offsetHeight) * 100);
 
-    // Place zone: create immediately a smoke point on click
+    // Place zone: open the same form as line placement so it can be configured before saving.
     if (isPlacingMarker) {
-      try {
-        const formData = new FormData();
-        formData.append('name', `${activePlacementType.charAt(0).toUpperCase() + activePlacementType.slice(1)} (auto)`);
-        formData.append('utility_type', activePlacementType);
-        formData.append('x', Math.min(100, Math.max(0, pointX)));
-        formData.append('y', Math.min(100, Math.max(0, pointY)));
-        const description = selectedLineGroup
-          ? `parent:${selectedLineGroup.id}`
-          : 'Placed via Place zone';
-        formData.append('description', description);
-        formData.append('team', normalizeTeam(selectedLineGroup?.team || selectedPlacementTeam));
-
-        await utilityPointsAPI.create(selectedMap, formData);
-        setIsPlacingMarker(false);
-        // refresh points
-        fetchMapDetails(selectedMap);
-      } catch (err) {
-        console.error('Error creating smoke:', err);
-        alert(t('addPointError'));
-      }
-
+      setPointForm({
+        ...createEmptyPointForm(activePlacementType),
+        x: Math.min(100, Math.max(0, pointX)),
+        y: Math.min(100, Math.max(0, pointY)),
+        team: normalizeTeam(selectedLineGroup?.team || selectedPlacementTeam),
+        parent_id: selectedLineGroup?.id || null,
+      });
+      setIsPlacingMarker(false);
+      setEditingPointId(null);
+      setShowForm(true);
       return;
     }
 
@@ -949,6 +939,21 @@ const UtilityManager = () => {
   };
 
   if (loading) return <div className="loading">{t('loading')}</div>;
+
+  const mapImageUrl = mapDetails
+    ? getMapArtworkImageUrl(mapDetails.name) || (mapDetails.image_url ? getFileUrl(mapDetails.image_url) : null)
+    : null;
+
+  const handleMapImageError = (event) => {
+    if (!mapDetails?.image_url) return;
+    const fallbackUrls = getFileUrlFallbacks(mapDetails.image_url);
+    const nextIndex = Number(event.currentTarget.dataset.fallbackIndex || 0);
+    const nextUrl = fallbackUrls[nextIndex];
+    if (nextUrl) {
+      event.currentTarget.dataset.fallbackIndex = String(nextIndex + 1);
+      event.currentTarget.src = nextUrl;
+    }
+  };
 
   return (
     <div className="utility-manager">
@@ -1339,65 +1344,76 @@ const UtilityManager = () => {
                         <span className="line-btn-label">─</span> {selectedLineGroup ? t('addLineToGroupAction') : t('placeLineAction')}
                       </button>
                       </div>
+                      <div className="utility-settings-section">
+                        <h4>{t('settings')}</h4>
+                        <div className="utility-map-filters">
+                          {[
+                            ['smoke', '💨'],
+                            ['flash', '⚡'],
+                            ['molotov', '🔥'],
+                            ['grenade', '💥'],
+                          ].map(([type, icon]) => (
+                            <button
+                              key={type}
+                              type="button"
+                              className={`filter-btn ${utilityFilters[type] ? 'active' : ''}`}
+                              aria-pressed={Boolean(utilityFilters[type])}
+                              onClick={() => {
+                                setSelectedParentZone(null);
+                                setSelectedLineGroup(null);
+                                setSelectedLinePoint(null);
+                                setShowForm(false);
+                                setEditingPointId(null);
+                                setIsPlacingMarker(false);
+                                setIsPlacingLine(false);
+                                setIsPlacingLineGroup(false);
+                                setShowZoneTypeDropdown(false);
+                                setUtilityFilters(Object.fromEntries(
+                                  Object.keys(initialUtilityFilters).map((utilityType) => [
+                                    utilityType,
+                                    utilityType === type,
+                                  ]),
+                                ));
+                              }}
+                            >
+                              {icon} {t(type)}
+                              <span className="filter-count">
+                                {mapDetails.utility_points.filter((point) => point.utility_type === type).length}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                        <div className="utility-team-filters">
+                          {['all', 'ct', 't'].map((team) => (
+                            <button
+                              key={team}
+                              type="button"
+                              className={`filter-btn team-filter-btn ${selectedTeam === team ? 'active' : ''}`}
+                              onClick={() => {
+                                setSelectedParentZone(null);
+                                setSelectedLineGroup(null);
+                                setSelectedLinePoint(null);
+                                setShowForm(false);
+                                setEditingPointId(null);
+                                setIsPlacingMarker(false);
+                                setIsPlacingLine(false);
+                                setIsPlacingLineGroup(false);
+                                setShowZoneTypeDropdown(false);
+                                setSelectedTeam(team);
+                              }}
+                            >
+                              {team === 'all' ? t('allTeams') : team.toUpperCase()}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
 
                 {/* Map */}
-                <div className="map-section">
+                <div className="map-section utility-map-view-card">
                   <div className="utility-filter-bar">
-                    <button
-                      type="button"
-                      className="utility-mobile-filters-toggle"
-                      aria-expanded={mobileFiltersOpen}
-                      aria-controls="utility-manager-filters"
-                      aria-label={mobileFiltersOpen ? t('hideFilters') : t('showFilters')}
-                      onClick={() => setMobileFiltersOpen((open) => !open)}
-                    >
-                      <span aria-hidden="true">{mobileFiltersOpen ? '−' : '+'}</span>
-                      <span>{mobileFiltersOpen ? t('hideFilters') : t('showFilters')}</span>
-                    </button>
-                    <div
-                      id="utility-manager-filters"
-                      className={`utility-filter-controls${mobileFiltersOpen ? '' : ' is-collapsed'}`}
-                    >
-                      <div className="utility-map-filters">
-                      {[
-                        ['smoke', '💨'],
-                        ['flash', '⚡'],
-                        ['molotov', '🔥'],
-                        ['grenade', '💥'],
-                      ].map(([type, icon]) => (
-                        <button
-                          key={type}
-                          className={`filter-btn ${utilityFilters[type] ? 'active' : ''}`}
-                          aria-pressed={Boolean(utilityFilters[type])}
-                          onClick={() => setUtilityFilters(Object.fromEntries(
-                            Object.keys(initialUtilityFilters).map((utilityType) => [
-                              utilityType,
-                              utilityType === type,
-                            ]),
-                          ))}
-                        >
-                          {icon} {t(type)}
-                          <span className="filter-count">
-                            {mapDetails.utility_points.filter((point) => point.utility_type === type).length}
-                          </span>
-                        </button>
-                      ))}
-                      </div>
-                      <div className="utility-team-filters">
-                        {['all', 'ct', 't'].map((team) => (
-                          <button
-                            key={team}
-                            className={`filter-btn team-filter-btn ${selectedTeam === team ? 'active' : ''}`}
-                            onClick={() => setSelectedTeam(team)}
-                          >
-                            {team === 'all' ? t('allTeams') : team.toUpperCase()}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
                     {isPlacingLineGroup && selectedParentZone && <span className="parent-indicator">{t('parentZone')}: {selectedParentZone.name}</span>}
                     {isPlacingLine && (selectedLineGroup || selectedParentZone) && (
                       <span className="parent-indicator">
@@ -1434,20 +1450,23 @@ const UtilityManager = () => {
                       cursor: (isPlacingMarker || isPlacingLine || isPlacingLineGroup) ? 'crosshair' : isDragging ? 'grabbing' : 'grab',
                     }}
                   >
-                    <div
-                      className="utility-map-inner"
-                      style={{
-                        transform: `translate(${panX}px, ${panY}px) rotate(${rotation}deg) scale(${zoom / 100})`,
-                        transition: isDragging ? 'none' : 'transform 0.2s ease-out',
-                      }}
-                    >
-                      {mapDetails.image_url && (
+                    <div className="utility-map-stage-layer">
+                      <div
+                        className="utility-map-inner utility-map-stage-inner"
+                        style={{
+                          transform: `translate(${panX}px, ${panY}px) rotate(${rotation}deg) scale(${zoom / 100})`,
+                          transition: isDragging ? 'none' : 'transform 0.2s ease-out',
+                        }}
+                      >
+                      {mapImageUrl && (
                         <img
+                          key={mapDetails.id}
                           ref={mapImageRef}
-                          src={getFileUrl(mapDetails.image_url)}
+                          src={mapImageUrl}
                           alt={mapDetails.name}
                           className="map-image-display"
                           draggable="false"
+                          onError={handleMapImageError}
                         />
                       )}
 
@@ -1554,11 +1573,17 @@ const UtilityManager = () => {
 
                       {showForm && (
                         <div
-                          className={`utility-map-marker active ${pointForm.utility_type === 'line_group' ? 'line-group-marker' : ''}`}
+                          className={`utility-map-marker active ${
+                            pointForm.utility_type === 'line'
+                              ? 'line-marker'
+                              : pointForm.utility_type === 'line_group'
+                                ? 'line-group-marker'
+                                : ''
+                          }`}
                           style={{
                             left: `${pointForm.x}%`,
                             top: `${pointForm.y}%`,
-                            backgroundColor: utilityColors[pointForm.utility_type],
+                            backgroundColor: pointForm.utility_type === 'line' ? 'transparent' : utilityColors[pointForm.utility_type],
                             animation: 'pulse-glow 1s infinite',
                           }}
                         >
@@ -1570,6 +1595,11 @@ const UtilityManager = () => {
                               />
                               <span className="line-group-count" aria-hidden="true">0</span>
                             </>
+                          ) : pointForm.utility_type === 'line' ? (
+                            <span
+                              className={`line-group-dot ${normalizeTeam(pointForm.team) === 'ct' ? 'ct' : 't'}`}
+                              aria-label={t('line')}
+                            />
                           ) : (
                             <img
                               src={getMarkerIconName({ utility_type: pointForm.utility_type, team: pointForm.team })}
@@ -1581,6 +1611,7 @@ const UtilityManager = () => {
                         </div>
                       )}
                     </div>
+                  </div>
                   </div>
 
                   {(isPlacingMarker || isPlacingLine || isPlacingLineGroup) && (

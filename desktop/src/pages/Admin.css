@@ -812,3 +812,26 @@
     font-size: 0.85rem;
   }
 }
+
+.announcements-admin-section { display: grid; gap: 1.25rem; }
+.announcement-form { display: grid; gap: 1rem; padding: 1.25rem; border: 1px solid var(--border); border-radius: 12px; background: rgba(15,23,42,.8); }
+.announcement-form-row { display: grid; grid-template-columns: 220px 1fr; gap: 1rem; }
+.announcement-form label { display: grid; gap: .5rem; color: var(--text); font-weight: 700; }
+.announcement-form input, .announcement-form select, .announcement-form textarea { width: 100%; padding: .75rem; border: 1px solid var(--border); border-radius: 8px; background: rgba(15,23,42,.95); color: var(--text); }
+.announcement-admin-list { display: grid; gap: 1rem; }
+.announcement-admin-card { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 1rem; align-items: center; padding: 1rem 1.25rem; border: 1px solid var(--border); border-radius: 12px; background: rgba(15,23,42,.8); }
+.announcement-admin-kind { color: var(--orange); font-size: .75rem; font-weight: 800; text-transform: uppercase; }
+.announcement-admin-card h3 { margin: .35rem 0; }
+.announcement-admin-card p { margin: .35rem 0 .5rem; color: #cbd5e1; }
+.announcement-admin-card time { color: #94a3b8; font-size: .85rem; }
+.automatic-line-admin-list { display: grid; gap: 1rem; }
+.automatic-line-admin-card { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 1rem; align-items: center; padding: 1rem 1.25rem; border: 1px solid var(--border); border-left: 4px solid #38bdf8; border-radius: 12px; background: rgba(15,23,42,.8); }
+.automatic-line-admin-type { color: #38bdf8; font-size: .75rem; font-weight: 800; text-transform: uppercase; }
+.automatic-line-admin-card h3 { margin: .35rem 0; }
+.automatic-line-admin-card p { margin: .35rem 0 .5rem; color: #cbd5e1; }
+.automatic-line-admin-card time { color: #94a3b8; font-size: .85rem; }
+@media (max-width:640px) {
+  .announcement-form-row { grid-template-columns: 1fr; }
+  .announcement-admin-card { grid-template-columns: 1fr; }
+  .automatic-line-admin-card { grid-template-columns: 1fr; }
+}

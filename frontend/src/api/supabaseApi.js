@@ -845,6 +845,44 @@ export const achievementsAPI = {
   },
 };
 
+// Announcements API
+export const announcementsAPI = {
+  getAll: async () => {
+    const { data, error } = await supabase
+      .from('announcements')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return { data: data || [] };
+  },
+  create: async (announcement) => {
+    const { data, error } = await supabase
+      .from('announcements')
+      .insert([announcement])
+      .select()
+      .single();
+    if (error) throw error;
+    return { data };
+  },
+  update: async (id, announcement) => {
+    const { data, error } = await supabase
+      .from('announcements')
+      .update({ ...announcement, updated_at: new Date().toISOString() })
+      .eq('id', id)
+      .select()
+      .single();
+    if (error) throw error;
+    return { data };
+  },
+  delete: async (id) => {
+    const { error } = await supabase
+      .from('announcements')
+      .delete()
+      .eq('id', id);
+    if (error) throw error;
+  },
+};
+
 // Clips API
 export const clipsAPI = {
   getAll: async () => {

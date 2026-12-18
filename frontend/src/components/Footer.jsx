@@ -58,6 +58,8 @@ const Footer = () => {
           <h4>{t('quickLinks')}</h4>
           <ul>
             <li><Link to="/maps">{t('maps')}</Link></li>
+            <li><Link to="/db">{t('utilityDatabase')}</Link></li>
+            <li><Link to="/activity">{t('activity')}</Link></li>
             <li><Link to="/suggestions">{t('suggestions')}</Link></li>
             <li><Link to="/download">{t('download')}</Link></li>
             <li><a href="https://github.com/ikitsue/Nexa-Strike" target="_blank" rel="noopener noreferrer">{t('github')}</a></li>

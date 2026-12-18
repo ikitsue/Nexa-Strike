@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { isActiveAdminProfile } from '../../../shared/adminAccess.mjs';
-import { suggestionsAPI, mapsAPI, usersAPI } from '../api/supabaseApi';
+import { suggestionsAPI, mapsAPI, usersAPI, announcementsAPI, utilityPointsAPI } from '../api/supabaseApi';
 import { useAuthStore } from '../store/authStore';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../i18n';
@@ -19,6 +19,9 @@ const Admin = () => {
   const [suggestions, setSuggestions] = useState([]);
   const [users, setUsers] = useState([]);
   const [maps, setMaps] = useState([]);
+  const [announcements, setAnnouncements] = useState([]);
+  const [automaticLines, setAutomaticLines] = useState([]);
+  const [announcementForm, setAnnouncementForm] = useState({ kind: 'information', title: '', message: '', active: true });
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('pending');
   const [activeTab, setActiveTab] = useState('suggestions'); // 'suggestions' or 'users'
@@ -28,6 +31,27 @@ const Admin = () => {
   const navigate = useNavigate();
 
   
+
+  const fetchAnnouncements = useCallback(async () => {
+    try {
+      const [announcementResponse, mapResponse] = await Promise.all([
+        announcementsAPI.getAll(),
+        mapsAPI.getAll(),
+      ]);
+      setAnnouncements(announcementResponse.data || []);
+      setMaps(mapResponse.data || []);
+      const pointResponse = await utilityPointsAPI.getByMapIds(
+        (mapResponse.data || []).map((map) => map.id),
+      );
+      setAutomaticLines((pointResponse.data || [])
+        .filter((point) => point.utility_type === 'line')
+        .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()));
+    } catch (error) {
+      console.error('Error fetching announcements:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   const fetchMaps = useCallback(async () => {
     try {
@@ -74,8 +98,10 @@ const Admin = () => {
       fetchMaps();
     } else if (activeTab === 'users') {
       fetchUsers();
+    } else if (activeTab === 'announcements') {
+      fetchAnnouncements();
     }
-  }, [user, navigate, activeTab, fetchSuggestions, fetchMaps, fetchUsers]);
+  }, [user, navigate, activeTab, fetchSuggestions, fetchMaps, fetchUsers, fetchAnnouncements]);
 
   const handleUpdateStatus = async (id, status) => {
     try {
@@ -150,6 +176,48 @@ const Admin = () => {
     }
   };
 
+  const handlePublishAnnouncement = async (event) => {
+    event.preventDefault();
+    if (!announcementForm.title.trim() || !announcementForm.message.trim()) return;
+    try {
+      const response = await announcementsAPI.create({
+        kind: announcementForm.kind,
+        title: announcementForm.title.trim(),
+        message: announcementForm.message.trim(),
+        active: announcementForm.active,
+      });
+      setAnnouncements((current) => [response.data, ...current]);
+      setAnnouncementForm({ kind: 'information', title: '', message: '', active: true });
+      alert(t('announcementPublished'));
+    } catch (error) {
+      console.error('Error publishing announcement:', error);
+      alert(t('announcementPublishFailed'));
+    }
+  };
+
+  const handleDeleteAnnouncement = async (id) => {
+    try {
+      await announcementsAPI.delete(id);
+      setAnnouncements((current) => current.filter((item) => item.id !== id));
+      alert(t('announcementDeleted'));
+    } catch (error) {
+      console.error('Error deleting announcement:', error);
+      alert(t('announcementDeleteFailed'));
+    }
+  };
+
+  const handleDeleteAutomaticLine = async (line) => {
+    if (!window.confirm(t('confirmDeletePoint'))) return;
+    try {
+      await utilityPointsAPI.delete(line.id);
+      setAutomaticLines((current) => current.filter((item) => item.id !== line.id));
+      alert(t('deletedSuccessfully'));
+    } catch (error) {
+      console.error('Error deleting automatic line activity:', error);
+      alert(t('deletePointError'));
+    }
+  };
+
   const filteredSuggestions = suggestions.filter(
     (s) => filter === 'all' || s.status === filter
   );
@@ -173,6 +241,12 @@ const Admin = () => {
           onClick={() => setActiveTab('users')}
         >
           👥 {t('users')} ({users.length})
+        </button>
+        <button
+          className={`tab-btn ${activeTab === 'announcements' ? 'active' : ''}`}
+          onClick={() => setActiveTab('announcements')}
+        >
+          📰 {t('announcements')}
         </button>
       </div>
 
@@ -367,6 +441,83 @@ const Admin = () => {
               ))}
             </div>
           )}
+        </div>
+      )}
+      {activeTab === 'announcements' && (
+        <div className="announcements-admin-section">
+          <h2>{t('announcements')}</h2>
+          <form className="announcement-form" onSubmit={handlePublishAnnouncement}>
+            <div className="announcement-form-row">
+              <label>
+                {t('announcementKind')}
+                <select
+                  value={announcementForm.kind}
+                  onChange={(event) => setAnnouncementForm((current) => ({ ...current, kind: event.target.value }))}
+                >
+                  <option value="information">{t('information')}</option>
+                  <option value="update">{t('update')}</option>
+                  <option value="maintenance">{t('maintenance')}</option>
+                </select>
+              </label>
+              <label>
+                {t('announcementTitle')}
+                <input
+                  value={announcementForm.title}
+                  onChange={(event) => setAnnouncementForm((current) => ({ ...current, title: event.target.value }))}
+                  required
+                />
+              </label>
+            </div>
+            <label>
+              {t('announcementMessage')}
+              <textarea
+                value={announcementForm.message}
+                onChange={(event) => setAnnouncementForm((current) => ({ ...current, message: event.target.value }))}
+                required
+                rows={4}
+              />
+            </label>
+            <button type="submit" className="btn-approve">{t('publishAnnouncement')}</button>
+          </form>
+          <div className="announcement-admin-list">
+            {announcements.map((announcement) => (
+              <article className="announcement-admin-card" key={announcement.id}>
+                <div>
+                  <span className="announcement-admin-kind">{t(announcement.kind)}</span>
+                  <h3>{announcement.title}</h3>
+                  <p>{announcement.message}</p>
+                  <time>{new Date(announcement.created_at).toLocaleString(language)}</time>
+                </div>
+                <button type="button" className="btn-reject" onClick={() => handleDeleteAnnouncement(announcement.id)}>
+                  {t('deleteAnnouncement')}
+                </button>
+              </article>
+            ))}
+          </div>
+          <h2>{t('automaticLineActivity')}</h2>
+          <div className="automatic-line-admin-list">
+            {automaticLines.length === 0 ? (
+              <p className="activity-empty">{t('noActivityFound')}</p>
+            ) : automaticLines.map((line) => (
+              <article className="automatic-line-admin-card" key={`${line.map_id}-${line.id}`}>
+                <div>
+                  <span className="automatic-line-admin-type">{t('newLineAdded')}</span>
+                  <h3>{line.name || t('line')}</h3>
+                  <p>{maps.find((map) => String(map.id) === String(line.map_id))?.name || t('unknownMap')}</p>
+                  {line.created_at && (
+                    <time>{new Date(line.created_at).toLocaleString(language)}</time>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="btn-reject"
+                  onClick={() => handleDeleteAutomaticLine(line)}
+                >
+                  {t('deleteAutomaticLine')}
+                </button>
+              </article>
+            ))}
+          </div>
         </div>
       )}
     </div>

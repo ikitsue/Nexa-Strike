@@ -17,6 +17,7 @@ import Admin from './pages/Admin';
 import UtilityManager from './pages/UtilityManager';
 import UtilityDatabase from './pages/UtilityDatabase';
 import UtilityDetail from './pages/UtilityDetail';
+import Activity from './pages/Activity';
 import Download from './pages/Download';
 import Privacy from './pages/Privacy';
 import TermsOfService from './pages/TermsOfService';
@@ -111,6 +112,7 @@ function AppRoutes() {
           <Route path="/maps" element={<Maps />} />
           <Route path="/db" element={<UtilityDatabase />} />
           <Route path="/db/:mapId/:pointId" element={<UtilityDetail />} />
+          <Route path="/activity" element={<Activity />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route path="/download" element={<Download />} />

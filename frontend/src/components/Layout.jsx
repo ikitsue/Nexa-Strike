@@ -188,6 +188,9 @@ const Layout = () => {
             <Link to="/db" className="sidebar-link" onClick={closeMenu}>{t('utilityDatabase')}</Link>
           </li>
           <li>
+            <Link to="/activity" className="sidebar-link" onClick={closeMenu}>{t('activity')}</Link>
+          </li>
+          <li>
             <Link to="/suggestions" className="sidebar-link" onClick={closeMenu}>{t('suggestions')}</Link>
           </li>
           <li>
