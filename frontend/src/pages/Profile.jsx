@@ -59,7 +59,22 @@ const Profile = () => {
 
   return (
     <div className="profile">
-      <h1>{t('profile')}</h1>
+      <div className="profile-heading">
+        <h1>{t('profile')}</h1>
+        <details className="profile-actions">
+          <summary className="profile-actions__summary">{t('profileActions')}</summary>
+          <div className="profile-actions__menu">
+            <a
+              className="btn-primary profile-actions__link"
+              href="https://discord.com/oauth2/authorize?client_id=1584557578992615447"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              🤖 {t('accessDiscordBot')}
+            </a>
+          </div>
+        </details>
+      </div>
 
       <div className="profile-card">
         <div className="profile-header">
