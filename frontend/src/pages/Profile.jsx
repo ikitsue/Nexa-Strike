@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { usersAPI, suggestionsAPI, achievementsAPI } from '../api/supabaseApi';
 import { useLanguage } from '../i18n';
+import DiscordMpSetupGuide from '../../../shared/DiscordMpSetupGuide';
 import './Profile.css';
 
 const Profile = () => {
@@ -64,14 +65,7 @@ const Profile = () => {
         <details className="profile-actions">
           <summary className="profile-actions__summary">{t('profileActions')}</summary>
           <div className="profile-actions__menu">
-            <a
-              className="btn-primary profile-actions__link"
-              href="https://discord.com/oauth2/authorize?client_id=1584557578992615447"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              🤖 {t('accessDiscordBot')}
-            </a>
+            <DiscordMpSetupGuide t={t} />
           </div>
         </details>
       </div>

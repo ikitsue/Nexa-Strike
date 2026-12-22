@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { usersAPI, suggestionsAPI, achievementsAPI } from '../api/supabaseApi';
 import { useLanguage } from '../i18n';
+import DiscordMpSetupGuide from '../../../shared/DiscordMpSetupGuide';
 import './Profile.css';
 
 const Profile = () => {
@@ -59,7 +60,15 @@ const Profile = () => {
 
   return (
     <div className="profile">
-      <h1>{t('profile')}</h1>
+      <div className="profile-heading">
+        <h1>{t('profile')}</h1>
+        <details className="profile-actions">
+          <summary className="profile-actions__summary">{t('profileActions')}</summary>
+          <div className="profile-actions__menu">
+            <DiscordMpSetupGuide t={t} />
+          </div>
+        </details>
+      </div>
 
       <div className="profile-card">
         <div className="profile-header">
